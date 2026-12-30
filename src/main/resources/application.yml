@@ -1,0 +1,317 @@
+quarkus:
+  log:
+    level: INFO
+    console:
+      format: "%d{yyyy-MM-dd HH:mm:ss,SSS} %-5p [%c] (%t) %s %X%e%n"
+  devservices:
+    enabled: false
+  application:
+    name: faf-matchmaker-service
+  datasource:
+    '"faf-lobby"':
+      db-kind: mariadb
+  hibernate-orm:
+    '"faf-lobby"':
+      datasource: faf-lobby
+  flyway:
+    # The FAF database schema belongs to faf-db; this service never migrates it
+    '"faf-lobby"':
+      active: false
+  management:
+    enabled: true
+  http:
+    host-enabled: false
+  cache:
+    caffeine:
+      metrics-enabled: true
+      expire-after-write: 1h
+      "map-version":
+        maximum-size: 1024
+      "leaderboard":
+        maximum-size: 8
+      "featured-mod":
+        maximum-size: 16
+      "leaderboard-by-technical-name":
+        maximum-size: 8
+  test:
+    profile: test,devservices
+
+faf:
+  minimum-database-version: 146
+  max-message-queue-size: ${MAX_MESSAGE_QUEUE_SIZE:1000}
+  service-game:
+    # A game launched by a service that hasn't launched this long after it was created (or restored) is cancelled,
+    # failing the players who aren't connected to every other player
+    launch-timeout: ${SERVICE_GAME_LAUNCH_TIMEOUT:5m}
+
+# Shared by the application's channels and the integration test channels
+reference:
+  faf:
+    instance-id: ${HOSTNAME:local}
+    lobby-exchange: ${LOBBY_EXCHANGE_NAME:faf-lobby}
+    client-exchange: ${CLIENT_EXCHANGE_NAME:client-message}
+    routing-key:
+      lobby-outbound: outbound
+      matchmaker-inbound: inbound.faf.matchmaker.#
+      veto-inbound: inbound.faf.veto.#
+      party-inbound: inbound.faf.party.#
+      schema-update: schema.update
+      schema-request: schema.request
+      player-session-request: player.session.request
+      player-session-update: player.session.update
+      player-lock-request: player.lock.request
+      game-launch-request: game.launch.request
+      game-launch-success: game.launch.success
+      game-launch-failure: game.launch.failure
+      rating-update: success.rating.update
+
+smallrye:
+  messaging:
+    observation:
+      enabled: true
+    metrics:
+      micrometer:
+        enabled: true
+
+mp:
+  messaging:
+    outgoing:
+      lobby-outbound:
+        connector: smallrye-rabbitmq
+        exchange:
+          name: ${reference.faf.client-exchange}
+          durable: true
+        default-routing-key: ${reference.faf.routing-key.lobby-outbound}
+      lobby-schema-registration:
+        connector: smallrye-rabbitmq
+        exchange:
+          name: ${reference.faf.lobby-exchange}
+          durable: true
+        default-routing-key: ${reference.faf.routing-key.schema-update}
+      player-session-request:
+        connector: smallrye-rabbitmq
+        exchange:
+          name: ${reference.faf.lobby-exchange}
+          durable: true
+        default-routing-key: ${reference.faf.routing-key.player-session-request}
+      game-launch-request:
+        connector: smallrye-rabbitmq
+        exchange:
+          name: ${reference.faf.lobby-exchange}
+          durable: true
+        default-routing-key: ${reference.faf.routing-key.game-launch-request}
+      player-lock-request:
+        connector: smallrye-rabbitmq
+        exchange:
+          name: ${reference.faf.lobby-exchange}
+          durable: true
+        default-routing-key: ${reference.faf.routing-key.player-lock-request}
+    incoming:
+      matchmaker-inbound:
+        connector: smallrye-rabbitmq
+        queue:
+          name: matchmaker.message.matchmaker.shared
+          durable: true
+          exclusive: false
+          auto-delete: false
+        exchange:
+          name: ${reference.faf.client-exchange}
+          durable: true
+        consumer-exclusive: true
+        routing-keys: ${reference.faf.routing-key.matchmaker-inbound}
+      party-inbound:
+        connector: smallrye-rabbitmq
+        queue:
+          name: matchmaker.message.party.shared
+          durable: true
+          exclusive: false
+          auto-delete: false
+        exchange:
+          name: ${reference.faf.client-exchange}
+          durable: true
+        consumer-exclusive: true
+        routing-keys: ${reference.faf.routing-key.party-inbound}
+      veto-inbound:
+        connector: smallrye-rabbitmq
+        queue:
+          name: matchmaker.message.veto.shared
+          durable: true
+          exclusive: false
+          auto-delete: false
+        exchange:
+          name: ${reference.faf.client-exchange}
+          durable: true
+        consumer-exclusive: true
+        routing-keys: ${reference.faf.routing-key.veto-inbound}
+      player-session-state:
+        connector: smallrye-rabbitmq
+        queue:
+          name: matchmaker.session.state.${reference.faf.instance-id}
+          exclusive: true
+          auto-delete: true
+        exchange:
+          name: ${reference.faf.lobby-exchange}
+          durable: true
+        routing-keys: ${reference.faf.routing-key.player-session-update}
+        consumer-exclusive: true
+      lobby-schema-request:
+        connector: smallrye-rabbitmq
+        exchange:
+          name: ${reference.faf.lobby-exchange}
+          durable: true
+        queue:
+          name: matchmaker.schema.request.${reference.faf.instance-id}
+          exclusive: true
+          auto-delete: true
+        routing-keys: ${reference.faf.routing-key.schema-request}
+        consumer-exclusive: true
+      game-launch:
+        connector: smallrye-rabbitmq
+        exchange:
+          name: ${reference.faf.lobby-exchange}
+          durable: true
+        queue:
+          name: matchmaker.message.launch.shared
+          durable: true
+          exclusive: false
+          auto-delete: false
+        routing-keys: ${reference.faf.routing-key.game-launch-success}, ${reference.faf.routing-key.game-launch-failure}
+        consumer-exclusive: true
+      game-launch-response:
+        connector: smallrye-rabbitmq
+        exchange:
+          name: ${reference.faf.lobby-exchange}
+          durable: true
+        queue:
+          name: matchmaker.message.launch.response.shared
+          durable: true
+          exclusive: false
+          auto-delete: false
+        routing-keys: ""
+        consumer-exclusive: true
+      player-lock-response:
+        connector: smallrye-rabbitmq
+        exchange:
+          name: ${reference.faf.lobby-exchange}
+          durable: true
+        queue:
+          name: matchmaker.message.lock.response.shared
+          durable: true
+          exclusive: false
+          auto-delete: false
+        routing-keys: ""
+        consumer-exclusive: true
+      rating-updates:
+        connector: smallrye-rabbitmq
+        exchange:
+          name: ${reference.faf.lobby-exchange}
+          durable: true
+        queue:
+          name: matchmaker.rating.updates.${reference.faf.instance-id}
+          exclusive: true
+          auto-delete: true
+        routing-keys: ${reference.faf.routing-key.rating-update}
+
+# Not set for devservices: Dev Services only start when these are unset
+"%prod,tiltservices":
+  quarkus:
+    datasource:
+      '"faf-lobby"':
+        username: ${DATABASE_USERNAME:faf-matchmaker-service}
+        password: ${DATABASE_PASSWORD:banana}
+        jdbc:
+          url: jdbc:mariadb://${LOBBY_DATABASE_HOST:localhost}:${LOBBY_DATABASE_PORT:3306}/${LOBBY_DATABASE_NAME:faf_lobby}?ssl=false
+  rabbitmq-host: ${RABBITMQ_HOST:localhost}
+  rabbitmq-port: ${RABBITMQ_PORT:5672}
+  rabbitmq-username: ${RABBITMQ_USER:faf-matchmaker-service}
+  rabbitmq-password: ${RABBITMQ_PASSWORD:banana}
+  rabbitmq-virtual-host: ${RABBITMQ_VHOST:/faf-core}
+
+"%test":
+  quarkus:
+    http:
+      test-port: 0
+    management:
+      test-port: 0
+    scheduler:
+      enabled: false
+    datasource:
+      '"faf-lobby"':
+        jdbc:
+          additional-jdbc-properties:
+            # TestDatabase runs each integration test script as one statement
+            allowMultiQueries: true
+    log:
+      console:
+        json:
+          enabled: false
+      category:
+        "com.faforever":
+          level: DEBUG
+  # The integration tests' RabbitMQTestClient, which plays the lobby gateway and the other services
+  mp:
+    messaging:
+      outgoing:
+        test-lobby:
+          connector: smallrye-rabbitmq
+          exchange:
+            name: ${reference.faf.lobby-exchange}
+            durable: true
+        test-client:
+          connector: smallrye-rabbitmq
+          exchange:
+            name: ${reference.faf.client-exchange}
+            durable: true
+      incoming:
+        # The queue name is also the routing key for replies sent to it through the default exchange
+        test-lobby-messages:
+          connector: smallrye-rabbitmq
+          queue:
+            name: test-lobby-messages
+            exclusive: true
+            auto-delete: true
+          exchange:
+            name: ${reference.faf.lobby-exchange}
+            durable: true
+          routing-keys: "#"
+        test-client-messages:
+          connector: smallrye-rabbitmq
+          queue:
+            name: test-client-messages
+            exclusive: true
+            auto-delete: true
+          exchange:
+            name: ${reference.faf.client-exchange}
+            durable: true
+          routing-keys: "#"
+
+"%devservices":
+  quarkus:
+    devservices:
+      enabled: true
+    # The schema comes from faf-db-migrations; Hibernate would otherwise drop and recreate it on a Dev Services database
+    hibernate-orm:
+      '"faf-lobby"':
+        schema-management:
+          strategy: none
+  rabbitmq-virtual-host: /
+
+"%dev":
+  quarkus:
+    management:
+      port: 0
+    live-reload:
+      instrumentation: true
+    log:
+      console:
+        json:
+          enabled: false
+      category:
+        "com.faforever":
+          level: DEBUG
+        "io.smallrye.reactive.messaging.rabbitmq":
+          level: DEBUG
+    hibernate-orm:
+      '"faf-lobby"':
+        log:
+          sql: true

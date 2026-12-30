@@ -1,0 +1,180 @@
+package com.faforever.server.party;
+
+import com.faforever.server.interceptor.cdi.MDCInterceptor;
+import com.faforever.server.message.client.Faction;
+import com.faforever.server.message.client.PartyMessage;
+import com.faforever.server.message.client.dto.PartyMember;
+import com.faforever.server.message.service.OutboundLobbyMessage;
+import com.faforever.server.party.dto.Leaderboard;
+import com.faforever.server.party.dto.LeaderboardRating;
+import com.faforever.server.party.dto.PartyMemberSetup;
+import com.faforever.server.party.event.PartyEvent;
+import jakarta.annotation.PreDestroy;
+import jakarta.enterprise.context.Dependent;
+import jakarta.enterprise.event.Event;
+import lombok.Getter;
+import org.eclipse.microprofile.reactive.messaging.Channel;
+import org.eclipse.microprofile.reactive.messaging.Emitter;
+import org.jspecify.annotations.Nullable;
+
+import java.util.Collection;
+import java.util.Map;
+import java.util.Set;
+import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.locks.Lock;
+import java.util.concurrent.locks.ReentrantLock;
+import java.util.stream.Collectors;
+
+@Dependent
+public class Party {
+
+    private final int ownerId;
+
+    private final Emitter<OutboundLobbyMessage<PartyMessage.Server>> partyEmitter;
+    private final Event<PartyEvent> partyEvent;
+
+    private final Set<Player> partyMembers = ConcurrentHashMap.newKeySet();
+    private final Set<Integer> invitedPlayers = ConcurrentHashMap.newKeySet();
+    private final Lock partyLock = new ReentrantLock();
+
+    Party(PartyMemberSetup partyMemberSetup,
+          @Channel("lobby-outbound") Emitter<OutboundLobbyMessage<PartyMessage.Server>> partyEmitter,
+          Event<PartyEvent> partyEvent) {
+        this.partyEmitter = partyEmitter;
+        this.ownerId = partyMemberSetup.id();
+        this.partyEvent = partyEvent;
+    }
+
+    @PreDestroy
+    private void disband() {
+        Set.copyOf(partyMembers).forEach(Player::leaveParty);
+    }
+
+    private void removeMember(Player player) {
+        withLock(() -> {
+            if (partyMembers.remove(player)) {
+                partyEvent.fire(new PartyEvent.MemberChange.Remove(ownerId, player.getId()));
+                updateParty();
+            }
+        });
+    }
+
+    private void addMember(Player player) {
+        withLock(() -> {
+            if (partyMembers.add(player)) {
+                partyEvent.fire(new PartyEvent.MemberChange.Add(ownerId, player.getId()));
+                updateParty();
+            }
+        });
+    }
+
+    boolean admit(Player player) {
+        if (!invitedPlayers.remove(player.getId())) {
+            return false;
+        }
+        player.updateParty(this);
+        return true;
+    }
+
+    boolean isOwner(Player partyPlayer) {
+        return ownerId == partyPlayer.getId();
+    }
+
+    void invite(int playerId) {
+        withLock(() -> {
+            invitedPlayers.add(playerId);
+            partyEmitter.send(OutboundLobbyMessage.forPlayer(playerId, new PartyMessage.PartyInvite(ownerId)));
+        });
+    }
+
+    private void updateParty() {
+        Set<PartyMember> members = partyMembers.stream()
+                                               .map(partyPlayer -> new PartyMember(partyPlayer.getId(),
+                                                                                   partyPlayer.getFactions()))
+                                               .collect(Collectors.toSet());
+        PartyMessage.PartyInfo partyInfo = new PartyMessage.PartyInfo(ownerId, members);
+        members.forEach(member -> partyEmitter.send(OutboundLobbyMessage.forPlayer(member.playerId(), partyInfo)));
+    }
+
+    private void withLock(Runnable action) {
+        partyLock.lock();
+        try (MDCInterceptor.MDCScope _ = partyMdcScope()) {
+            action.run();
+        } finally {
+            partyLock.unlock();
+        }
+    }
+
+    private MDCInterceptor.MDCScope partyMdcScope() {
+        return MDCInterceptor.MDCScope.of(MDCInterceptor.PARTY_ID, String.valueOf(ownerId));
+    }
+
+    @Dependent
+    static class Player {
+        @Getter
+        private final int id;
+        @Getter
+        private volatile Set<Faction> factions = Set.of();
+        private final Map<Integer, LeaderboardRating> leaderboardRatings = new ConcurrentHashMap<>();
+        private final Set<Long> sessionIds = ConcurrentHashMap.newKeySet();
+        private final Party ownedParty;
+        @Getter
+        private volatile Party activeParty;
+
+
+        Player(PartyMemberSetup partyMemberSetup, Party party) {
+            this.id = partyMemberSetup.id();
+            this.ownedParty = party;
+            this.activeParty = party;
+        }
+
+        @PreDestroy
+        void leaveParty() {
+            if (activeParty.isOwner(this)) {
+                return;
+            }
+
+            Party previousParty = activeParty;
+            previousParty.removeMember(this);
+            activeParty = ownedParty;
+            ownedParty.addMember(this);
+        }
+
+        private void updateParty(Party party) {
+            Party previousParty = activeParty;
+            previousParty.removeMember(this);
+            activeParty = party;
+            activeParty.addMember(this);
+        }
+
+        void setFactions(Collection<Faction> factions) {
+            this.factions = Set.copyOf(factions);
+        }
+
+        void updateLeaderboardRatings(Collection<LeaderboardRating> leaderboardRatings) {
+            for (LeaderboardRating leaderboardRating : leaderboardRatings) {
+                this.leaderboardRatings.put(leaderboardRating.leaderboardId(), leaderboardRating);
+            }
+        }
+
+        void addSession(long sessionId) {
+            sessionIds.add(sessionId);
+        }
+
+        void removeSession(long sessionId) {
+            sessionIds.remove(sessionId);
+        }
+
+        boolean hasAnySession() {
+            return !sessionIds.isEmpty();
+        }
+
+        public @Nullable LeaderboardRating getRating(Leaderboard leaderboard) {
+            return leaderboardRatings.get(leaderboard.id());
+        }
+
+        Map<Integer, LeaderboardRating> getLeaderboardRatings() {
+            return Map.copyOf(leaderboardRatings);
+        }
+    }
+}
