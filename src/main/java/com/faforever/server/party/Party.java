@@ -18,11 +18,13 @@ import org.eclipse.microprofile.reactive.messaging.Emitter;
 import org.jspecify.annotations.Nullable;
 
 import java.util.Collection;
+import java.util.EnumSet;
 import java.util.Map;
 import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.locks.Lock;
 import java.util.concurrent.locks.ReentrantLock;
+import java.util.function.Supplier;
 import java.util.stream.Collectors;
 
 @Dependent
@@ -45,15 +47,24 @@ public class Party {
         this.partyEvent = partyEvent;
     }
 
+    public int getSize() {
+        return withLock(partyMembers::size);
+    }
+
+    public Set<Integer> getMemberIds() {
+        return withLock(() -> partyMembers.stream().map(Player::getId).collect(Collectors.toSet()));
+    }
+
     @PreDestroy
     private void disband() {
+        partyEvent.fire(new PartyEvent.Disband(this));
         Set.copyOf(partyMembers).forEach(Player::leaveParty);
     }
 
     private void removeMember(Player player) {
         withLock(() -> {
             if (partyMembers.remove(player)) {
-                partyEvent.fire(new PartyEvent.MemberChange.Remove(ownerId, player.getId()));
+                partyEvent.fire(new PartyEvent.RemoveMember(this, player.getId()));
                 updateParty();
             }
         });
@@ -62,7 +73,7 @@ public class Party {
     private void addMember(Player player) {
         withLock(() -> {
             if (partyMembers.add(player)) {
-                partyEvent.fire(new PartyEvent.MemberChange.Add(ownerId, player.getId()));
+                partyEvent.fire(new PartyEvent.AddMember(this, player.getId()));
                 updateParty();
             }
         });
@@ -97,9 +108,16 @@ public class Party {
     }
 
     private void withLock(Runnable action) {
+        withLock(() -> {
+            action.run();
+            return null;
+        });
+    }
+
+    private <T extends @Nullable Object> T withLock(Supplier<T> supplier) {
         partyLock.lock();
         try (MDCInterceptor.MDCScope _ = partyMdcScope()) {
-            action.run();
+            return supplier.get();
         } finally {
             partyLock.unlock();
         }
@@ -114,7 +132,7 @@ public class Party {
         @Getter
         private final int id;
         @Getter
-        private volatile Set<Faction> factions = Set.of();
+        private volatile Set<Faction> factions = EnumSet.allOf(Faction.class);
         private final Map<Integer, LeaderboardRating> leaderboardRatings = new ConcurrentHashMap<>();
         private final Set<Long> sessionIds = ConcurrentHashMap.newKeySet();
         private final Party ownedParty;
@@ -126,6 +144,9 @@ public class Party {
             this.id = partyMemberSetup.id();
             this.ownedParty = party;
             this.activeParty = party;
+            for (LeaderboardRating leaderboardRating : partyMemberSetup.leaderboardRatings()) {
+                this.leaderboardRatings.put(leaderboardRating.leaderboardId(), leaderboardRating);
+            }
         }
 
         @PreDestroy
@@ -148,13 +169,21 @@ public class Party {
         }
 
         void setFactions(Collection<Faction> factions) {
-            this.factions = Set.copyOf(factions);
+            activeParty.withLock(() -> {
+                if (!factions.isEmpty()) {
+                    this.factions = EnumSet.copyOf(factions);
+                }
+                activeParty.updateParty();
+            });
         }
 
-        void updateLeaderboardRatings(Collection<LeaderboardRating> leaderboardRatings) {
-            for (LeaderboardRating leaderboardRating : leaderboardRatings) {
-                this.leaderboardRatings.put(leaderboardRating.leaderboardId(), leaderboardRating);
-            }
+        void applyRatedGame(int leaderboardId, double mean, double deviation) {
+            leaderboardRatings.compute(leaderboardId, (_, current) -> new LeaderboardRating(leaderboardId,
+                                                                                            current == null ?
+                                                                                            1 :
+                                                                                            current.totalGames() + 1,
+                                                                                            mean,
+                                                                                            deviation));
         }
 
         void addSession(long sessionId) {

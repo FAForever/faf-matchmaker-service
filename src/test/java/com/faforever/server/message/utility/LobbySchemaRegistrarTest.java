@@ -6,7 +6,7 @@ import com.faforever.server.message.client.LobbyMessage;
 import com.faforever.server.message.client.MatchmakerMessage;
 import com.faforever.server.message.client.PartyMessage;
 import com.faforever.server.message.client.VetoMessage;
-import com.faforever.server.message.client.dto.MatchmakerQueue;
+import com.faforever.server.message.client.dto.MatchmakerQueueInfo;
 import com.faforever.server.message.client.dto.MatchmakerState;
 import com.faforever.server.message.client.dto.PartyMember;
 import com.faforever.server.message.client.dto.VetoData;
@@ -28,6 +28,7 @@ import org.junit.jupiter.params.provider.EnumSource;
 import org.junit.jupiter.params.provider.FieldSource;
 import tools.jackson.databind.json.JsonMapper;
 
+import java.time.Duration;
 import java.time.OffsetDateTime;
 import java.time.ZoneOffset;
 import java.util.List;
@@ -359,10 +360,11 @@ class LobbySchemaRegistrarTest {
     ) {}
 
     private static final List<OutboundCase> OUTBOUND_MESSAGES = List.of(
-            new OutboundCase(MATCHMAKER, "matchmaker_info", new MatchmakerMessage.MatchmakerInfo(Set.of(
-                    new MatchmakerQueue("ladder1v1", OffsetDateTime.of(2026, 1, 2, 3, 4, 5, 0, ZoneOffset.UTC), 30.5f,
-                                        1, 12)))),
-            new OutboundCase(MATCHMAKER, "matchmaker_info", new MatchmakerMessage.MatchmakerInfo(Set.of())),
+            new OutboundCase(MATCHMAKER, "matchmaker_info", new MatchmakerMessage.MatchmakerInfo(null, Set.of(
+                    new MatchmakerQueueInfo("ladder1v1", OffsetDateTime.of(2026, 1, 2, 3, 4, 5, 0, ZoneOffset.UTC),
+                                            Duration.ofSeconds(30),
+                                            1, 12)))),
+            new OutboundCase(MATCHMAKER, "matchmaker_info", new MatchmakerMessage.MatchmakerInfo(null, Set.of())),
             new OutboundCase(MATCHMAKER, "match_found", new MatchmakerMessage.MatchmakerMatchFoundResponse("ladder1v1")),
             new OutboundCase(MATCHMAKER, "match_cancelled", new MatchmakerMessage.MatchmakerMatchCancelledResponse()),
             new OutboundCase(MATCHMAKER, "search_info",

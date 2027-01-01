@@ -1,7 +1,6 @@
 package com.faforever.server.message.service;
 
 import com.faforever.server.message.client.LobbyMessage;
-import com.faforever.server.message.client.MatchmakerMessage;
 import com.fasterxml.jackson.annotation.JsonTypeInfo;
 
 public record OutboundLobbyMessage<T extends LobbyMessage.Server>(

@@ -1,13 +1,20 @@
 package com.faforever.server.party.event;
 
+import com.faforever.server.party.Party;
+
 public sealed interface PartyEvent {
 
-    sealed interface MemberChange extends PartyEvent {
+    Party party();
 
-        record Add(int ownerId, int playerId) implements MemberChange {}
+    record AddMember(
+            Party party,
+            int playerId
+    ) implements PartyEvent {}
 
-        record Remove(int ownerId, int playerId) implements MemberChange {}
+    record RemoveMember(
+            Party party,
+            int playerId
+    ) implements PartyEvent {}
 
-    }
-
+    record Disband(Party party) implements PartyEvent {}
 }

@@ -25,7 +25,6 @@ import org.junit.jupiter.api.Test;
 
 import java.time.Duration;
 import java.time.Instant;
-import java.util.List;
 import java.util.Map;
 import java.util.Set;
 
@@ -60,7 +59,8 @@ class PartyMemberRegistryTest {
     private static final Leaderboard LEADERBOARD = new Leaderboard(1, "leaderboard");
     private static final int LEADERBOARD_MEAN = 1000;
     private static final int LEADERBOARD_DEVIATION = 100;
-    private static final LeaderboardRating LEADERBOARD_RATING = new LeaderboardRating(LEADERBOARD.id(), LEADERBOARD_MEAN,
+    private static final LeaderboardRating LEADERBOARD_RATING = new LeaderboardRating(LEADERBOARD.id(), 1,
+                                                                                      LEADERBOARD_MEAN,
                                                                                      LEADERBOARD_DEVIATION);
     private static final String IP_ADDRESS = "127.0.0.1";
     private static final Duration SECONDS_TO_EXPIRY = Duration.ofSeconds(1);
@@ -85,7 +85,7 @@ class PartyMemberRegistryTest {
 
     /// A party member, owning its own party, that the factory creates for `playerId`.
     private Party.Player partyMember(int playerId) {
-        PartyMemberSetup partyMemberSetup = new PartyMemberSetup(playerId);
+        PartyMemberSetup partyMemberSetup = new PartyMemberSetup(playerId, Set.of(LEADERBOARD_RATING));
         Party.Player partyMember = new Party.Player(partyMemberSetup,
                                                     new Party(partyMemberSetup, partyEmitter, partyEvent));
         when(partyMemberFactory.create(playerId)).thenReturn(partyMember);
@@ -121,7 +121,6 @@ class PartyMemberRegistryTest {
         @Test
         void testRegisterSession() {
             Party.Player partyMember = partyMember(PLAYER_ID);
-            when(partyMemberRegistryRepository.loadPlayerRatings(PLAYER_ID)).thenReturn(List.of(LEADERBOARD_RATING));
 
             updateSession(PLAYER_ID, SESSION_ID, new PlayerSessionState.State.New(SECONDS_TO_EXPIRY));
 
@@ -183,7 +182,6 @@ class PartyMemberRegistryTest {
         @BeforeEach
         void setup() {
             partyMember = partyMember(PLAYER_ID);
-            when(partyMemberRegistryRepository.loadPlayerRatings(PLAYER_ID)).thenReturn(List.of(LEADERBOARD_RATING));
 
             updateSession(PLAYER_ID, SESSION_ID, new PlayerSessionState.State.Existing(SECONDS_TO_EXPIRY));
         }
@@ -283,7 +281,8 @@ class PartyMemberRegistryTest {
             partyMemberRegistry.handleRatingUpdate(
                     new RatingUpdate(GAME_ID, PLAYER_ID, LEADERBOARD.technicalName(), mean, deviation));
 
-            assertEquals(new LeaderboardRating(LEADERBOARD.id(), mean, deviation), partyMember.getRating(LEADERBOARD));
+            assertEquals(new LeaderboardRating(LEADERBOARD.id(), 1, mean, deviation),
+                         partyMember.getRating(LEADERBOARD));
         }
 
         @Test
@@ -295,7 +294,7 @@ class PartyMemberRegistryTest {
             partyMemberRegistry.handleRatingUpdate(
                     new RatingUpdate(GAME_ID, PLAYER_ID, otherLeaderboard.technicalName(), 100, 10));
 
-            assertEquals(new LeaderboardRating(otherLeaderboard.id(), 100, 10),
+            assertEquals(new LeaderboardRating(otherLeaderboard.id(), 1, 100, 10),
                          partyMember.getRating(otherLeaderboard));
             assertEquals(LEADERBOARD_RATING, partyMember.getRating(LEADERBOARD));
         }
@@ -422,7 +421,7 @@ class PartyMemberRegistryTest {
             @Test
             void testAcceptedInviteJoinsParty() {
                 assertSame(party, otherPartyMember.getActiveParty());
-                verify(partyEvent).fire(new PartyEvent.MemberChange.Add(PLAYER_ID, OTHER_PLAYER_ID));
+                verify(partyEvent).fire(new PartyEvent.AddMember(party, OTHER_PLAYER_ID));
             }
 
             @Test
@@ -431,7 +430,7 @@ class PartyMemberRegistryTest {
                                  new PartyMessage.AcceptInviteToPartyRequest(REQUEST_ID, PLAYER_ID));
 
                 assertSame(party, otherPartyMember.getActiveParty());
-                verify(partyEvent).fire(new PartyEvent.MemberChange.Add(PLAYER_ID, OTHER_PLAYER_ID));
+                verify(partyEvent).fire(new PartyEvent.AddMember(party, OTHER_PLAYER_ID));
             }
 
             @Test
@@ -449,7 +448,7 @@ class PartyMemberRegistryTest {
                 sendPartyMessage(OTHER_PLAYER_ID, OTHER_SESSION_ID, new PartyMessage.LeavePartyRequest(REQUEST_ID));
 
                 assertSame(otherParty, otherPartyMember.getActiveParty());
-                verify(partyEvent).fire(new PartyEvent.MemberChange.Remove(PLAYER_ID, OTHER_PLAYER_ID));
+                verify(partyEvent).fire(new PartyEvent.RemoveMember(party, OTHER_PLAYER_ID));
             }
 
             @Test
@@ -458,7 +457,7 @@ class PartyMemberRegistryTest {
 
                 assertSame(party, partyMember.getActiveParty());
                 assertSame(party, otherPartyMember.getActiveParty());
-                verify(partyEvent, never()).fire(new PartyEvent.MemberChange.Remove(PLAYER_ID, OTHER_PLAYER_ID));
+                verify(partyEvent, never()).fire(new PartyEvent.RemoveMember(party, OTHER_PLAYER_ID));
             }
 
             @Test
@@ -467,7 +466,7 @@ class PartyMemberRegistryTest {
                                                                                                    OTHER_PLAYER_ID));
 
                 assertSame(otherParty, otherPartyMember.getActiveParty());
-                verify(partyEvent).fire(new PartyEvent.MemberChange.Remove(PLAYER_ID, OTHER_PLAYER_ID));
+                verify(partyEvent).fire(new PartyEvent.RemoveMember(party, OTHER_PLAYER_ID));
             }
 
             @Test
@@ -477,7 +476,7 @@ class PartyMemberRegistryTest {
 
                 assertSame(party, partyMember.getActiveParty());
                 assertSame(party, otherPartyMember.getActiveParty());
-                verify(partyEvent, never()).fire(any(PartyEvent.MemberChange.Remove.class));
+                verify(partyEvent, never()).fire(any(PartyEvent.RemoveMember.class));
             }
 
             @Test
@@ -485,7 +484,7 @@ class PartyMemberRegistryTest {
                 sendPartyMessage(PLAYER_ID, SESSION_ID, new PartyMessage.KickPlayerFromPartyRequest(REQUEST_ID, 3));
 
                 assertSame(party, otherPartyMember.getActiveParty());
-                verify(partyEvent, never()).fire(any(PartyEvent.MemberChange.Remove.class));
+                verify(partyEvent, never()).fire(any(PartyEvent.RemoveMember.class));
             }
 
             @Test
@@ -499,7 +498,7 @@ class PartyMemberRegistryTest {
                                                                                                    thirdPlayerId));
 
                 assertSame(thirdParty, thirdPartyMember.getActiveParty());
-                verify(partyEvent, never()).fire(any(PartyEvent.MemberChange.Remove.class));
+                verify(partyEvent, never()).fire(any(PartyEvent.RemoveMember.class));
             }
         }
     }

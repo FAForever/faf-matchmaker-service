@@ -1,9 +1,10 @@
 package com.faforever.server.message.client;
 
-import com.faforever.server.message.client.dto.MatchmakerQueue;
+import com.faforever.server.message.client.dto.MatchmakerQueueInfo;
 import com.faforever.server.message.client.dto.MatchmakerState;
 import com.fasterxml.jackson.annotation.JsonSubTypes;
 import com.fasterxml.jackson.annotation.JsonTypeInfo;
+import org.jspecify.annotations.Nullable;
 
 import java.util.Set;
 
@@ -63,9 +64,15 @@ public sealed interface MatchmakerMessage {
     }
 
     record MatchmakerInfo(
-            Set<MatchmakerQueue> queues
+            @Nullable
+            String requestId,
+            Set<MatchmakerQueueInfo> queues
     ) implements Server {
         public static final String COMMAND = "matchmaker_info";
+
+        public MatchmakerInfo {
+            queues = Set.copyOf(queues);
+        }
     }
 
     record MatchmakerMatchFoundResponse(

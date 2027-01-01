@@ -38,11 +38,7 @@ quarkus:
 
 faf:
   minimum-database-version: 146
-  max-message-queue-size: ${MAX_MESSAGE_QUEUE_SIZE:1000}
-  service-game:
-    # A game launched by a service that hasn't launched this long after it was created (or restored) is cancelled,
-    # failing the players who aren't connected to every other player
-    launch-timeout: ${SERVICE_GAME_LAUNCH_TIMEOUT:5m}
+  matchmaker-lock-duration: 1m
 
 # Shared by the application's channels and the integration test channels
 reference:

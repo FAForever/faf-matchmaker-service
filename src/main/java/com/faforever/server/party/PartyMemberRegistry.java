@@ -9,7 +9,6 @@ import com.faforever.server.message.service.PlayerSessionState;
 import com.faforever.server.message.service.RatingUpdate;
 import com.faforever.server.micrometer.PlayerSessionStateResolver;
 import com.faforever.server.party.dto.Leaderboard;
-import com.faforever.server.party.dto.LeaderboardRating;
 import io.micrometer.core.annotation.Timed;
 import io.micrometer.core.aop.MeterTag;
 import io.quarkus.scheduler.Scheduled;
@@ -30,16 +29,15 @@ import org.slf4j.MDC;
 import java.time.Duration;
 import java.time.Instant;
 import java.time.InstantSource;
-import java.util.Collection;
-import java.util.List;
 import java.util.Map;
+import java.util.Optional;
 import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.stream.Collectors;
 
 @Slf4j
 @ApplicationScoped
-class PartyMemberRegistry {
+public class PartyMemberRegistry {
 
     private final PartyMemberFactory partyMemberFactory;
     private final Emitter<Map<String, String>> playerConnectionsRequestEmitter;
@@ -52,6 +50,7 @@ class PartyMemberRegistry {
     private final Map<Integer, Party.Player> partyMemberMap = new ConcurrentHashMap<>();
     @Getter(AccessLevel.PACKAGE)
     private final Map<Long, SessionDetails> sessionMap = new ConcurrentHashMap<>();
+    private final PartyMetrics partyMetrics;
 
     PartyMemberRegistry(PartyMemberFactory partyMemberFactory,
                         @Channel("player-session-request") Emitter<Map<String, String>> playerConnectionsRequestEmitter,
@@ -61,6 +60,7 @@ class PartyMemberRegistry {
         this.playerConnectionsRequestEmitter = playerConnectionsRequestEmitter;
         this.partyMemberRegistryRepository = partyMemberRegistryRepository;
         this.instantSource = instantSource;
+        this.partyMetrics = partyMetrics;
         partyMetrics.registerOnlinePlayers(partyMemberMap);
         partyMetrics.registerSessions(sessionMap);
     }
@@ -82,9 +82,9 @@ class PartyMemberRegistry {
                 LOG.info("Registered new session");
             }
 
-            case PlayerSessionState.State.Existing(Duration secondsToExpiry) -> {
-                registerPlayerSession(playerSessionStatus.sessionId(), playerSessionStatus.playerId(), secondsToExpiry);
-            }
+            case PlayerSessionState.State.Existing(Duration secondsToExpiry) ->
+                    registerPlayerSession(playerSessionStatus.sessionId(), playerSessionStatus.playerId(),
+                                          secondsToExpiry);
             case PlayerSessionState.State.Gone() -> unregisterSession(playerSessionStatus.sessionId());
         }
     }
@@ -103,6 +103,12 @@ class PartyMemberRegistry {
         getOrCreatePartyMember(sessionId, playerId);
     }
 
+    public Optional<Party> getPartyIfOwner(int playerId) {
+        Party.Player player = partyMemberMap.computeIfAbsent(playerId, this::initializePlayer);
+        Party party = player.getActiveParty();
+        return party.isOwner(player) ? Optional.of(party) : Optional.empty();
+    }
+
     private Party.Player getOrCreatePartyMember(long sessionId, int playerId) {
         return partyMemberMap.compute(playerId, (id, partyPlayer) -> {
             if (partyPlayer == null) {
@@ -114,12 +120,7 @@ class PartyMemberRegistry {
     }
 
     private Party.Player initializePlayer(int playerId) {
-        Party.Player partyPlayer = partyMemberFactory.create(playerId);
-
-        Collection<LeaderboardRating> leaderboardRatings = partyMemberRegistryRepository.loadPlayerRatings(playerId);
-
-        partyPlayer.updateLeaderboardRatings(leaderboardRatings);
-        return partyPlayer;
+        return partyMemberFactory.create(playerId);
     }
 
     private void unregisterSession(long sessionId) {
@@ -187,17 +188,16 @@ class PartyMemberRegistry {
             return;
         }
 
-        Leaderboard leaderboard = partyMemberRegistryRepository.loadLeaderboard(ratingUpdate.leaderboardTechnicalName());
+        Leaderboard leaderboard = partyMemberRegistryRepository.loadLeaderboard(
+                ratingUpdate.leaderboardTechnicalName());
         if (leaderboard == null) {
             LOG.warn("Ignoring rating update for unknown leaderboard {}", ratingUpdate.leaderboardTechnicalName());
             return;
         }
 
         LOG.debug("Updating {} rating after game id {}", leaderboard.technicalName(), ratingUpdate.gameId());
-        LeaderboardRating rating = new LeaderboardRating(leaderboard.id(), ratingUpdate.newRatingMean(),
-                                                         ratingUpdate.newRatingDeviation());
         partyMemberMap.computeIfPresent(ratingUpdate.playerId(), (_, player) -> {
-            player.updateLeaderboardRatings(List.of(rating));
+            player.applyRatedGame(leaderboard.id(), ratingUpdate.newRatingMean(), ratingUpdate.newRatingDeviation());
             return player;
         });
     }
@@ -268,5 +268,16 @@ class PartyMemberRegistry {
             case PartyMessage.SelectPartyFactionsRequest(_, Set<Faction> factions) -> player.setFactions(factions);
             case PartyMessage.UnreadyPartyRequest(_), PartyMessage.ReadyPartyRequest(_) -> {}
         }
+    }
+
+    @Scheduled(every = "15s", skipExecutionIf = Scheduled.ApplicationNotRunning.class,
+               concurrentExecution = Scheduled.ConcurrentExecution.SKIP)
+    @RunOnVirtualThread
+    void updatePartyMultiGauge() {
+        Set<Party> parties = partyMemberMap.values()
+                                           .stream()
+                                           .map(Party.Player::getActiveParty)
+                                           .collect(Collectors.toSet());
+        partyMetrics.updatePartySizes(parties);
     }
 }

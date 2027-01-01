@@ -1,7 +1,7 @@
 package com.faforever.server.message.client;
 
 import com.faforever.server.jackson.JacksonCustomizer;
-import com.faforever.server.message.client.dto.MatchmakerQueue;
+import com.faforever.server.message.client.dto.MatchmakerQueueInfo;
 import com.faforever.server.message.client.dto.MatchmakerState;
 import com.faforever.server.message.client.dto.PartyMember;
 import com.faforever.server.message.client.dto.VetoData;
@@ -17,6 +17,7 @@ import org.skyscreamer.jsonassert.JSONAssert;
 import org.skyscreamer.jsonassert.JSONCompareMode;
 import tools.jackson.databind.json.JsonMapper;
 
+import java.time.Duration;
 import java.time.OffsetDateTime;
 import java.time.ZoneOffset;
 import java.util.List;
@@ -44,11 +45,12 @@ class MessageSerializationTest {
 
     @Test
     void serializeMatchmakerInfo() throws JSONException {
-        MatchmakerQueue queue = new MatchmakerQueue("ladder1v1",
-                                                    OffsetDateTime.of(2026, 1, 2, 3, 4, 5, 0, ZoneOffset.UTC), 30.5f,
-                                                    1, 12);
+        MatchmakerQueueInfo queue = new MatchmakerQueueInfo("ladder1v1",
+                                                            OffsetDateTime.of(2026, 1, 2, 3, 4, 5, 0, ZoneOffset.UTC),
+                                                            Duration.ofSeconds(30),
+                                                            1, 12);
 
-        String json = serialize(new MatchmakerMessage.MatchmakerInfo(Set.of(queue)));
+        String json = serialize(new MatchmakerMessage.MatchmakerInfo(null, Set.of(queue)));
 
         JSONAssert.assertEquals("""
                                 {
@@ -57,7 +59,7 @@ class MessageSerializationTest {
                                     {
                                       "queue_name": "ladder1v1",
                                       "pop_time": "2026-01-02T03:04:05Z",
-                                      "seconds_until_pop": 30.5,
+                                      "seconds_until_pop": 30,
                                       "team_size": 1,
                                       "number_of_players": 12
                                     }
@@ -68,7 +70,7 @@ class MessageSerializationTest {
 
     @Test
     void serializeEmptyMatchmakerInfo() throws JSONException {
-        String json = serialize(new MatchmakerMessage.MatchmakerInfo(Set.of()));
+        String json = serialize(new MatchmakerMessage.MatchmakerInfo(null, Set.of()));
 
         JSONAssert.assertEquals("""
                                 {"command": "matchmaker_info", "queues": []}

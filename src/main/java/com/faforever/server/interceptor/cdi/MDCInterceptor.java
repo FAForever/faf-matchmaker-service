@@ -29,6 +29,7 @@ public class MDCInterceptor {
     public static final String PLAYER_ID = "playerId";
     public static final String SESSION_ID = "sessionId";
     public static final String PARTY_ID = "partyId";
+    public static final String QUEUE_ID = "queueId";
 
     @AroundInvoke
     Object logInvocation(InvocationContext context) throws Exception {
