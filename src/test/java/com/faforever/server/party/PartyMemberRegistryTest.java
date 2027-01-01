@@ -281,7 +281,7 @@ class PartyMemberRegistryTest {
             partyMemberRegistry.handleRatingUpdate(
                     new RatingUpdate(GAME_ID, PLAYER_ID, LEADERBOARD.technicalName(), mean, deviation));
 
-            assertEquals(new LeaderboardRating(LEADERBOARD.id(), 1, mean, deviation),
+            assertEquals(new LeaderboardRating(LEADERBOARD.id(), LEADERBOARD_RATING.totalGames() + 1, mean, deviation),
                          partyMember.getRating(LEADERBOARD));
         }
 

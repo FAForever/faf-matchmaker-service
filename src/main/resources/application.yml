@@ -39,6 +39,35 @@ quarkus:
 faf:
   minimum-database-version: 146
   matchmaker-lock-duration: 1m
+  # Read through MatchmakerProperties, which documents them
+  matchmaker:
+    newbie-min-games: ${MATCHMAKER_NEWBIE_MIN_GAMES:10}
+    newbie-base-mean: ${MATCHMAKER_NEWBIE_BASE_MEAN:500}
+    top-player-min-rating: ${MATCHMAKER_TOP_PLAYER_MIN_RATING:2000}
+    search-expansion-step: ${MATCHMAKER_SEARCH_EXPANSION_STEP:0.05}
+    search-expansion-max: ${MATCHMAKER_SEARCH_EXPANSION_MAX:0.25}
+    top-player-search-expansion-step: ${MATCHMAKER_TOP_PLAYER_SEARCH_EXPANSION_STEP:0.15}
+    top-player-search-expansion-max: ${MATCHMAKER_TOP_PLAYER_SEARCH_EXPANSION_MAX:0.3}
+    newbie-search-expansion-step: ${MATCHMAKER_NEWBIE_SEARCH_EXPANSION_STEP:0.1}
+    newbie-search-expansion-max: ${MATCHMAKER_NEWBIE_SEARCH_EXPANSION_MAX:0.6}
+    # The same TrueSkill environment as the rating service
+    trueskill:
+      initial-mean: ${TRUESKILL_INITIAL_MEAN:1500}
+      initial-deviation: ${TRUESKILL_INITIAL_DEVIATION:500}
+      beta: ${TRUESKILL_BETA:240}
+      # TrueSkill's tau
+      dynamics-factor: ${TRUESKILL_DYNAMICS_FACTOR:10}
+      draw-probability: ${TRUESKILL_DRAW_PROBABILITY:0.10}
+    high-rated-player-min-rating: ${MATCHMAKER_HIGH_RATED_PLAYER_MIN_RATING:1400}
+    minimum-game-quality: ${MATCHMAKER_MINIMUM_GAME_QUALITY:0.4}
+    maximum-rating-imbalance: ${MATCHMAKER_MAXIMUM_RATING_IMBALANCE:250}
+    maximum-rating-deviation: ${MATCHMAKER_MAXIMUM_RATING_DEVIATION:250}
+    time-bonus: ${MATCHMAKER_TIME_BONUS:0.01}
+    maximum-time-bonus: ${MATCHMAKER_MAXIMUM_TIME_BONUS:0.2}
+    newbie-time-bonus: ${MATCHMAKER_NEWBIE_TIME_BONUS:0.25}
+    maximum-newbie-time-bonus: ${MATCHMAKER_MAXIMUM_NEWBIE_TIME_BONUS:3.0}
+    minority-bonus: ${MATCHMAKER_MINORITY_BONUS:1}
+    minority-bonus-rating-range: ${MATCHMAKER_MINORITY_BONUS_RATING_RANGE:1250}
 
 # Shared by the application's channels and the integration test channels
 reference:

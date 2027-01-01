@@ -2,6 +2,7 @@ package com.faforever.server.message.client;
 
 import com.faforever.server.message.client.dto.MatchmakerQueueInfo;
 import com.faforever.server.message.client.dto.MatchmakerState;
+import com.fasterxml.jackson.annotation.JsonInclude;
 import com.fasterxml.jackson.annotation.JsonSubTypes;
 import com.fasterxml.jackson.annotation.JsonTypeInfo;
 import org.jspecify.annotations.Nullable;
@@ -63,7 +64,9 @@ public sealed interface MatchmakerMessage {
         }
     }
 
+    /// @param requestId the request this answers; left out of broadcast updates
     record MatchmakerInfo(
+            @JsonInclude(JsonInclude.Include.NON_NULL)
             @Nullable
             String requestId,
             Set<MatchmakerQueueInfo> queues

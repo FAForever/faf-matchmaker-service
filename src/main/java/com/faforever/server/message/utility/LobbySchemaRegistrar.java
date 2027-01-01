@@ -1,5 +1,6 @@
 package com.faforever.server.message.utility;
 
+import com.faforever.server.jackson.JacksonCustomizer;
 import com.faforever.server.message.client.MatchmakerMessage;
 import com.faforever.server.message.client.PartyMessage;
 import com.faforever.server.message.client.VetoMessage;
@@ -42,6 +43,7 @@ import tools.jackson.databind.node.ObjectNode;
 import java.lang.reflect.Method;
 import java.lang.reflect.Modifier;
 import java.lang.reflect.Parameter;
+import java.time.Duration;
 import java.util.Arrays;
 import java.util.HashSet;
 import java.util.Map;
@@ -105,6 +107,8 @@ public class LobbySchemaRegistrar {
 
         // Must be registered before the Jackson module so it takes precedence over its enum definition provider
         builder.forTypesInGeneral().withCustomDefinitionProvider(LobbySchemaRegistrar::createIntegerEnumDefinition);
+        // Must be registered before ADDITIONAL_FIXED_TYPES, which would describe durations as strings
+        builder.forTypesInGeneral().withCustomDefinitionProvider(LobbySchemaRegistrar::createDurationDefinition);
 
         builder.with(JACKSON_MODULE)
                .with(Option.STANDARD_FORMATS, Option.ADDITIONAL_FIXED_TYPES,
@@ -172,6 +176,19 @@ public class LobbySchemaRegistrar {
             return jsonProperty.value();
         }
         return SNAKE_CASE_STRATEGY.nameForField(null, null, methodScope.getDeclaredName());
+    }
+
+    /// Durations are serialized as a number of seconds, because [JacksonCustomizer] enables
+    /// `WRITE_DURATIONS_AS_TIMESTAMPS`.
+    private static @Nullable CustomDefinition createDurationDefinition(ResolvedType javaType,
+                                                                       SchemaGenerationContext context) {
+        if (!Duration.class.equals(javaType.getErasedType())) {
+            return null;
+        }
+
+        ObjectNode definition = context.getGeneratorConfig().createObjectNode();
+        definition.put(context.getKeyword(SchemaKeyword.TAG_TYPE), context.getKeyword(SchemaKeyword.TAG_TYPE_NUMBER));
+        return new CustomDefinition(definition);
     }
 
     /// Enums annotated with `@JsonFormat(shape = NUMBER_INT)` are serialized as their ordinal.

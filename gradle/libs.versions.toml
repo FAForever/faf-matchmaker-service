@@ -43,6 +43,7 @@ jsonschema-module-jackson = { module = "com.github.victools:jsonschema-module-ja
 lombok = { module = "org.projectlombok:lombok", version = "1.18.48" }
 jsonassert = { module = "org.skyscreamer:jsonassert", version = "1.5.3" }
 networknt-json-schema-validator = { module = "com.networknt:json-schema-validator", version = "3.0.9" }
+jskills = { module = "de.gesundkrank.jskills:jskills", version = "1.1" }
 
 [bundles]
 jsonschema = ["jsonschema-generator", "jsonschema-module-jackson"]

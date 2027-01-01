@@ -47,6 +47,7 @@ dependencies {
     annotationProcessor(libs.quarkus.data.processor)
 
     implementation(libs.bundles.jsonschema)
+    implementation(libs.jskills)
 
     implementation(libs.lombok)
     annotationProcessor(libs.lombok)
