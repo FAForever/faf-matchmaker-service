@@ -1,14 +1,15 @@
 package com.faforever.server.party;
 
+import com.faforever.server.matchmaker.dto.Leaderboard;
 import com.faforever.server.message.client.Faction;
 import com.faforever.server.message.client.PartyMessage;
 import com.faforever.server.message.service.InboundLobbyMessage;
 import com.faforever.server.message.service.OutboundLobbyMessage;
 import com.faforever.server.message.service.PlayerSessionState;
 import com.faforever.server.message.service.RatingUpdate;
-import com.faforever.server.party.dto.Leaderboard;
 import com.faforever.server.party.dto.LeaderboardRating;
 import com.faforever.server.party.dto.PartyMemberSetup;
+import com.faforever.server.party.dto.PlayerName;
 import com.faforever.server.party.event.PartyEvent;
 import com.faforever.server.testutil.ManualInstantSource;
 import io.quarkus.arc.ClientProxy;
@@ -56,7 +57,7 @@ class PartyMemberRegistryTest {
     private static final long SESSION_ID = 0;
     private static final long OTHER_SESSION_ID = 3;
     private static final String REQUEST_ID = "request";
-    private static final Leaderboard LEADERBOARD = new Leaderboard(1, "leaderboard");
+    private static final Leaderboard LEADERBOARD = new Leaderboard(1, "leaderboard", null);
     private static final int LEADERBOARD_MEAN = 1000;
     private static final int LEADERBOARD_DEVIATION = 100;
     private static final LeaderboardRating LEADERBOARD_RATING = new LeaderboardRating(LEADERBOARD.id(), 1,
@@ -85,7 +86,8 @@ class PartyMemberRegistryTest {
 
     /// A party member, owning its own party, that the factory creates for `playerId`.
     private Party.Player partyMember(int playerId) {
-        PartyMemberSetup partyMemberSetup = new PartyMemberSetup(playerId, Set.of(LEADERBOARD_RATING));
+        PartyMemberSetup partyMemberSetup = new PartyMemberSetup(playerId, new PlayerName("player" + playerId, null),
+                                                                 Set.of(LEADERBOARD_RATING));
         Party.Player partyMember = new Party.Player(partyMemberSetup,
                                                     new Party(partyMemberSetup, partyEmitter, partyEvent));
         when(partyMemberFactory.create(playerId)).thenReturn(partyMember);
@@ -130,7 +132,7 @@ class PartyMemberRegistryTest {
             assertEquals(PLAYER_ID, sessionDetails.getPlayerId());
             assertSame(partyMember, partyMemberRegistry.getPartyMemberMap().get(PLAYER_ID));
             assertTrue(partyMember.hasAnySession());
-            assertEquals(LEADERBOARD_RATING, partyMember.getRating(LEADERBOARD));
+            assertEquals(LEADERBOARD_RATING, partyMember.getRating(LEADERBOARD.id()));
         }
 
         @Test
@@ -158,7 +160,7 @@ class PartyMemberRegistryTest {
                     new RatingUpdate(GAME_ID, PLAYER_ID, LEADERBOARD.technicalName(), 100, 10));
 
             assertTrue(partyMemberRegistry.getPartyMemberMap().isEmpty());
-            verify(partyMemberRegistryRepository, never()).loadLeaderboard(anyString());
+            verify(partyMemberRegistryRepository, never()).loadLeaderboardId(anyString());
         }
 
         @Test
@@ -230,6 +232,40 @@ class PartyMemberRegistryTest {
         }
 
         @Test
+        void testFirstSessionIsPrimary() {
+            updateSession(PLAYER_ID, OTHER_SESSION_ID, new PlayerSessionState.State.New(SECONDS_TO_EXPIRY));
+
+            assertEquals(SESSION_ID, partyMember.getPrimarySessionId());
+        }
+
+        @Test
+        void testRemovedPrimarySessionReplacedByRemainingSession() {
+            updateSession(PLAYER_ID, OTHER_SESSION_ID, new PlayerSessionState.State.New(SECONDS_TO_EXPIRY));
+
+            updateSession(PLAYER_ID, SESSION_ID, new PlayerSessionState.State.Gone());
+
+            assertEquals(OTHER_SESSION_ID, partyMember.getPrimarySessionId());
+        }
+
+        @Test
+        void testRemovedOtherSessionKeepsPrimarySession() {
+            updateSession(PLAYER_ID, OTHER_SESSION_ID, new PlayerSessionState.State.New(SECONDS_TO_EXPIRY));
+
+            updateSession(PLAYER_ID, OTHER_SESSION_ID, new PlayerSessionState.State.Gone());
+
+            assertEquals(SESSION_ID, partyMember.getPrimarySessionId());
+        }
+
+        @Test
+        void testSetPrimarySession() {
+            updateSession(PLAYER_ID, OTHER_SESSION_ID, new PlayerSessionState.State.New(SECONDS_TO_EXPIRY));
+
+            partyMemberRegistry.setPrimarySession(PLAYER_ID, OTHER_SESSION_ID);
+
+            assertEquals(OTHER_SESSION_ID, partyMember.getPrimarySessionId());
+        }
+
+        @Test
         void testUnregisterNonRegisteredSession() {
             updateSession(PLAYER_ID, OTHER_SESSION_ID, new PlayerSessionState.State.Gone());
 
@@ -276,34 +312,35 @@ class PartyMemberRegistryTest {
         void testRatingUpdateReplacesRating() {
             double mean = 100d;
             double deviation = 10d;
-            when(partyMemberRegistryRepository.loadLeaderboard(LEADERBOARD.technicalName())).thenReturn(LEADERBOARD);
+            when(partyMemberRegistryRepository.loadLeaderboardId(LEADERBOARD.technicalName())).thenReturn(
+                    LEADERBOARD.id());
 
             partyMemberRegistry.handleRatingUpdate(
                     new RatingUpdate(GAME_ID, PLAYER_ID, LEADERBOARD.technicalName(), mean, deviation));
 
             assertEquals(new LeaderboardRating(LEADERBOARD.id(), LEADERBOARD_RATING.totalGames() + 1, mean, deviation),
-                         partyMember.getRating(LEADERBOARD));
+                         partyMember.getRating(LEADERBOARD.id()));
         }
 
         @Test
         void testRatingUpdateOnNewLeaderboardAddsRating() {
-            Leaderboard otherLeaderboard = new Leaderboard(2, "other");
-            when(partyMemberRegistryRepository.loadLeaderboard(otherLeaderboard.technicalName())).thenReturn(
-                    otherLeaderboard);
+            Leaderboard otherLeaderboard = new Leaderboard(2, "other", null);
+            when(partyMemberRegistryRepository.loadLeaderboardId(otherLeaderboard.technicalName())).thenReturn(
+                    otherLeaderboard.id());
 
             partyMemberRegistry.handleRatingUpdate(
                     new RatingUpdate(GAME_ID, PLAYER_ID, otherLeaderboard.technicalName(), 100, 10));
 
             assertEquals(new LeaderboardRating(otherLeaderboard.id(), 1, 100, 10),
-                         partyMember.getRating(otherLeaderboard));
-            assertEquals(LEADERBOARD_RATING, partyMember.getRating(LEADERBOARD));
+                         partyMember.getRating(otherLeaderboard.id()));
+            assertEquals(LEADERBOARD_RATING, partyMember.getRating(LEADERBOARD.id()));
         }
 
         @Test
         void testRatingUpdateForUnknownLeaderboardIsIgnored() {
             partyMemberRegistry.handleRatingUpdate(new RatingUpdate(GAME_ID, PLAYER_ID, "unknown", 100, 10));
 
-            assertEquals(Map.of(LEADERBOARD.id(), LEADERBOARD_RATING), partyMember.getLeaderboardRatings());
+            assertEquals(LEADERBOARD_RATING, partyMember.getRating(LEADERBOARD.id()));
         }
 
         @Test
@@ -311,8 +348,8 @@ class PartyMemberRegistryTest {
             partyMemberRegistry.handleRatingUpdate(
                     new RatingUpdate(GAME_ID, OTHER_PLAYER_ID, LEADERBOARD.technicalName(), 100, 10));
 
-            assertEquals(LEADERBOARD_RATING, partyMember.getRating(LEADERBOARD));
-            verify(partyMemberRegistryRepository, never()).loadLeaderboard(anyString());
+            assertEquals(LEADERBOARD_RATING, partyMember.getRating(LEADERBOARD.id()));
+            verify(partyMemberRegistryRepository, never()).loadLeaderboardId(anyString());
         }
 
         @Test
@@ -384,6 +421,34 @@ class PartyMemberRegistryTest {
 
             assertSame(otherParty, otherPartyMember.getActiveParty());
             verify(partyEvent, never()).fire(any());
+        }
+
+        @Test
+        void testSessionAcceptingInviteBecomesPrimary() {
+            long acceptingSessionId = 4;
+            Party.Player otherPartyMember = partyMember(OTHER_PLAYER_ID);
+            updateSession(OTHER_PLAYER_ID, OTHER_SESSION_ID, new PlayerSessionState.State.Existing(SECONDS_TO_EXPIRY));
+            updateSession(OTHER_PLAYER_ID, acceptingSessionId,
+                          new PlayerSessionState.State.Existing(SECONDS_TO_EXPIRY));
+            sendPartyMessage(PLAYER_ID, SESSION_ID, new PartyMessage.InviteToPartyRequest(REQUEST_ID,
+                                                                                          OTHER_PLAYER_ID));
+
+            sendPartyMessage(OTHER_PLAYER_ID, acceptingSessionId,
+                             new PartyMessage.AcceptInviteToPartyRequest(REQUEST_ID, PLAYER_ID));
+
+            assertEquals(acceptingSessionId, otherPartyMember.getPrimarySessionId());
+        }
+
+        @Test
+        void testSessionAcceptingWithoutInviteDoesNotBecomePrimary() {
+            long acceptingSessionId = 4;
+            Party.Player otherPartyMember = partyMember(OTHER_PLAYER_ID);
+            updateSession(OTHER_PLAYER_ID, OTHER_SESSION_ID, new PlayerSessionState.State.Existing(SECONDS_TO_EXPIRY));
+
+            sendPartyMessage(OTHER_PLAYER_ID, acceptingSessionId,
+                             new PartyMessage.AcceptInviteToPartyRequest(REQUEST_ID, PLAYER_ID));
+
+            assertEquals(OTHER_SESSION_ID, otherPartyMember.getPrimarySessionId());
         }
 
         @Test

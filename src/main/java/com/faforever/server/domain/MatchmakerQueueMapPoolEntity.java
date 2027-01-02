@@ -17,11 +17,14 @@ import org.jspecify.annotations.Nullable;
 @Table(name = "matchmaker_queue_map_pool")
 @NoArgsConstructor(access = AccessLevel.PROTECTED)
 @SuppressWarnings("NullAway.Init")
-public class MatchmakerQueueMapPoolEntity extends AbstractEntity {
+public class MatchmakerQueueMapPoolEntity extends ReadableEntity {
 
     @ManyToOne
     @JoinColumn(name = "matchmaker_queue_id")
     private MatchmakerQueueEntity matchmakerQueueEntity;
+
+    @Column(name = "map_pool_id")
+    private int mapPoolId;
 
     @Column(name = "min_rating")
     private @Nullable Integer minRating;

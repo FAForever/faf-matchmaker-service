@@ -26,7 +26,7 @@ class MatchmakerSelectorTest {
     }
 
     private static QueueInfo queueInfo(int teamSize) {
-        return new QueueInfo(1, "queue", teamSize, new FeaturedMod(1, "faf"), new Leaderboard(1, "ladder"), null);
+        return new QueueInfo(1, "queue", teamSize, new FeaturedMod(1, "faf"), new Leaderboard(1, "ladder", null), null);
     }
 
     @Test

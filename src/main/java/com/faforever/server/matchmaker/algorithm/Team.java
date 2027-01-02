@@ -1,6 +1,6 @@
 package com.faforever.server.matchmaker.algorithm;
 
-import com.faforever.server.party.dto.LeaderboardRating;
+import com.faforever.server.matchmaker.dto.SearchRating;
 
 import java.util.List;
 import java.util.stream.DoubleStream;
@@ -20,16 +20,12 @@ public record Team(List<Search> searches) {
     }
 
     public double cumulativeRating() {
-        return searches.stream().mapToDouble(Search::cumulativeRating).sum();
-    }
-
-    public double averageRating() {
-        return cumulativeRating() / size();
+        return searches.stream().mapToDouble(Search::cumulativeDisplayedRating).sum();
     }
 
     DoubleStream displayedRatings() {
         return searches.stream()
-                       .flatMap(search -> search.ratings().stream())
-                       .mapToDouble(LeaderboardRating::displayedRating);
+                       .flatMap(search -> search.playerRatings().values().stream())
+                       .mapToDouble(SearchRating::displayedRating);
     }
 }

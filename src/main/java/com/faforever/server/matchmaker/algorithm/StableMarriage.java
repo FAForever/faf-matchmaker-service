@@ -1,7 +1,7 @@
 package com.faforever.server.matchmaker.algorithm;
 
 import com.faforever.server.config.MatchmakerProperties;
-import com.faforever.server.party.dto.LeaderboardRating;
+import com.faforever.server.matchmaker.dto.SearchRating;
 import de.gesundkrank.jskills.GameInfo;
 import de.gesundkrank.jskills.ITeam;
 import de.gesundkrank.jskills.Player;
@@ -100,7 +100,7 @@ class StableMarriage {
     /// The ratings the team is matched with: a newbie's mean is interpolated between the newbie base mean and their
     /// real mean by their game count, so new players start against weaker opponents.
     List<Rating> adjustedRatings(Team team) {
-        return team.searches().stream().flatMap(search -> search.ratings().stream()).map(rating -> {
+        return team.searches().stream().flatMap(search -> search.playerRatings().values().stream()).map(rating -> {
             if (!isNewbie(rating)) {
                 return new Rating(rating.mean(), rating.deviation());
             }
@@ -112,7 +112,7 @@ class StableMarriage {
         }).toList();
     }
 
-    private boolean isNewbie(LeaderboardRating rating) {
+    private boolean isNewbie(SearchRating rating) {
         return rating.totalGames() <= properties.newbieMinGames();
     }
 
@@ -129,14 +129,15 @@ class StableMarriage {
 
     private double searchExpansion(Search search) {
         int attempts = search.failedMatchingAttempts();
-        boolean hasTopPlayer = search.ratings()
+        boolean hasTopPlayer = search.playerRatings()
+                                     .values()
                                      .stream()
                                      .anyMatch(rating -> rating.displayedRating() >= properties.topPlayerMinRating());
         if (hasTopPlayer) {
             return Math.min(attempts * properties.topPlayerSearchExpansionStep(),
                             properties.topPlayerSearchExpansionMax());
         }
-        if (search.ratings().stream().anyMatch(this::isNewbie)) {
+        if (search.playerRatings().values().stream().anyMatch(this::isNewbie)) {
             return Math.min(attempts * properties.newbieSearchExpansionStep(), properties.newbieSearchExpansionMax());
         }
         return Math.min(attempts * properties.searchExpansionStep(), properties.searchExpansionMax());

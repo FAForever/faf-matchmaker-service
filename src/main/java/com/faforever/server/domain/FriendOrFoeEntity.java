@@ -31,6 +31,7 @@ public class FriendOrFoeEntity {
         FRIEND, FOE
     }
 
+    @PersistenceUnit(DataStores.FAF_LOBBY)
     @Embeddable
     public record Id(
             @Column(name = "user_id") int playerId,

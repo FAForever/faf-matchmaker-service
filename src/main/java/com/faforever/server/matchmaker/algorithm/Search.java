@@ -1,65 +1,48 @@
 package com.faforever.server.matchmaker.algorithm;
 
+import com.faforever.server.matchmaker.dto.SearchRating;
 import com.faforever.server.party.Party;
-import com.faforever.server.party.dto.LeaderboardRating;
 
-import java.util.List;
+import java.util.Map;
 
 /// One party's entry in a matchmaker queue.
 ///
-/// Immutable, so the total and average rating are computed once: the matchmakers read them on every comparison while
-/// sorting and building games. Searches compare by identity, so searches with the same party and ratings stay
-/// distinct.
-public final class Search {
+/// `Party` compares by identity, so searches of two parties with the same ratings stay distinct.
+///
+/// @param playerRatings                the ratings of the party's players on the queue's leaderboard
+/// @param failedMatchingAttempts how many times the matchmaker ran while this search was queued without matching it;
+///                               the game quality rises with it so waiting parties match eventually
+public record Search(
+        Party party,
+        Map<Party.Player, SearchRating> playerRatings,
+        int failedMatchingAttempts
+) {
 
-    private final Party party;
-    private final List<LeaderboardRating> ratings;
-    private final int failedMatchingAttempts;
-    private final double cumulativeRating;
-    private final double averageRating;
-
-    /// @param ratings                the ratings of the party's players on the queue's leaderboard
-    /// @param failedMatchingAttempts how many times the matchmaker ran while this search was queued without matching
-    ///                               it; the game quality rises with it so waiting parties match eventually
-    public Search(Party party, List<LeaderboardRating> ratings, int failedMatchingAttempts) {
-        if (ratings.isEmpty()) {
+    public Search {
+        if (playerRatings.isEmpty()) {
             throw new IllegalArgumentException("A search needs at least one player");
         }
-        this.party = party;
-        this.ratings = List.copyOf(ratings);
-        this.failedMatchingAttempts = failedMatchingAttempts;
-        this.cumulativeRating = this.ratings.stream().mapToDouble(LeaderboardRating::displayedRating).sum();
-        this.averageRating = cumulativeRating / this.ratings.size();
-    }
-
-    public Party party() {
-        return party;
-    }
-
-    public List<LeaderboardRating> ratings() {
-        return ratings;
-    }
-
-    public int failedMatchingAttempts() {
-        return failedMatchingAttempts;
+        playerRatings = Map.copyOf(playerRatings);
     }
 
     public int size() {
-        return ratings.size();
+        return playerRatings.size();
     }
 
-    public double cumulativeRating() {
-        return cumulativeRating;
+    public double cumulativeDisplayedRating() {
+        return playerRatings.values().stream().mapToDouble(SearchRating::displayedRating).sum();
     }
 
-    public double averageRating() {
-        return averageRating;
+    public double averageDisplayedRating() {
+        return cumulativeDisplayedRating() / size();
     }
 
     /// Only the displayed ratings, which is what the matchmakers' debug logs need
     @Override
     public String toString() {
-        return "Search(" + ratings.stream().map(LeaderboardRating::displayedRating).toList() + ", failedAttempts="
+        return "Search(" +
+               playerRatings.values().stream().map(SearchRating::displayedRating).toList() +
+               ", failedAttempts="
                + failedMatchingAttempts + ")";
     }
 }

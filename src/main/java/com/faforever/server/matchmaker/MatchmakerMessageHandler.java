@@ -25,8 +25,11 @@ class MatchmakerMessageHandler {
                     _, String queueName, MatchmakerState state
             ) -> partyMemberRegistry.getPartyIfOwner(playerId).ifPresentOrElse(party -> {
                 switch (state) {
-                    case STOP -> matchmakerQueueRegistry.addPartyToQueue(party, queueName);
-                    case START -> matchmakerQueueRegistry.removePartyFromQueue(party, queueName);
+                    case STOP -> matchmakerQueueRegistry.removePartyFromQueue(party, queueName);
+                    case START -> {
+                        partyMemberRegistry.setPrimarySession(playerId, message.sessionId());
+                        matchmakerQueueRegistry.addPartyToQueue(party, queueName);
+                    }
                 }
             }, () -> LOG.warn("Non party owner attempted to enter into queue"));
             case MatchmakerMessage.MatchmakerInfoRequest(String requestId) ->

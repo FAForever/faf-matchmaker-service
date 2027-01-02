@@ -5,13 +5,13 @@ import com.faforever.server.message.client.Faction;
 import com.faforever.server.message.client.PartyMessage;
 import com.faforever.server.message.client.dto.PartyMember;
 import com.faforever.server.message.service.OutboundLobbyMessage;
-import com.faforever.server.party.dto.Leaderboard;
 import com.faforever.server.party.dto.LeaderboardRating;
 import com.faforever.server.party.dto.PartyMemberSetup;
 import com.faforever.server.party.event.PartyEvent;
 import jakarta.annotation.PreDestroy;
 import jakarta.enterprise.context.Dependent;
 import jakarta.enterprise.event.Event;
+import lombok.AccessLevel;
 import lombok.Getter;
 import org.eclipse.microprofile.reactive.messaging.Channel;
 import org.eclipse.microprofile.reactive.messaging.Emitter;
@@ -19,7 +19,9 @@ import org.jspecify.annotations.Nullable;
 
 import java.util.Collection;
 import java.util.EnumSet;
+import java.util.HashSet;
 import java.util.Map;
+import java.util.Objects;
 import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.locks.Lock;
@@ -127,21 +129,34 @@ public class Party {
         return MDCInterceptor.MDCScope.of(MDCInterceptor.PARTY_ID, String.valueOf(ownerId));
     }
 
+    public Set<Party.Player> getPlayers() {
+        return Set.copyOf(partyMembers);
+    }
+
     @Dependent
-    static class Player {
+    public static class Player {
         @Getter
         private final int id;
+        /// The player's login
         @Getter
+        private final String name;
+        /// The tag of the player's clan, if they were in one when their first session registered
+        @Getter
+        private final @Nullable String clanTag;
         private volatile Set<Faction> factions = EnumSet.allOf(Faction.class);
         private final Map<Integer, LeaderboardRating> leaderboardRatings = new ConcurrentHashMap<>();
-        private final Set<Long> sessionIds = ConcurrentHashMap.newKeySet();
+        // Both guarded by the player's monitor, so the primary session is always one of the sessions, if any
+        private final Set<Long> sessionIds = new HashSet<>();
+        private @Nullable Long primarySessionId;
         private final Party ownedParty;
-        @Getter
+        @Getter(AccessLevel.PACKAGE)
         private volatile Party activeParty;
 
 
         Player(PartyMemberSetup partyMemberSetup, Party party) {
             this.id = partyMemberSetup.id();
+            this.name = partyMemberSetup.playerName().name();
+            this.clanTag = partyMemberSetup.playerName().clanTag();
             this.ownedParty = party;
             this.activeParty = party;
             for (LeaderboardRating leaderboardRating : partyMemberSetup.leaderboardRatings()) {
@@ -186,24 +201,44 @@ public class Party {
                                                                                             deviation));
         }
 
-        void addSession(long sessionId) {
+        /// The player's first session becomes their primary session.
+        synchronized void addSession(long sessionId) {
             sessionIds.add(sessionId);
+            if (primarySessionId == null) {
+                primarySessionId = sessionId;
+            }
         }
 
-        void removeSession(long sessionId) {
+        /// If it was the primary session, another of the player's sessions, if any, becomes the primary one.
+        synchronized void removeSession(long sessionId) {
             sessionIds.remove(sessionId);
+            if (Objects.equals(primarySessionId, sessionId)) {
+                primarySessionId = sessionIds.stream().findAny().orElse(null);
+            }
         }
 
-        boolean hasAnySession() {
+        synchronized boolean hasAnySession() {
             return !sessionIds.isEmpty();
         }
 
-        public @Nullable LeaderboardRating getRating(Leaderboard leaderboard) {
-            return leaderboardRatings.get(leaderboard.id());
+        /// Makes the session, added if the player didn't have it yet, the one the player's games are launched in:
+        /// the one they joined their party with, or as the party owner the one they last joined a queue with.
+        synchronized void setPrimarySession(long sessionId) {
+            sessionIds.add(sessionId);
+            primarySessionId = sessionId;
         }
 
-        Map<Integer, LeaderboardRating> getLeaderboardRatings() {
-            return Map.copyOf(leaderboardRatings);
+        /// The session the player's games are launched in, or null if they have no session.
+        public synchronized @Nullable Long getPrimarySessionId() {
+            return primarySessionId;
+        }
+
+        public @Nullable LeaderboardRating getRating(int leaderboardId) {
+            return leaderboardRatings.get(leaderboardId);
+        }
+
+        public Set<Faction> getFactions() {
+            return EnumSet.copyOf(factions);
         }
     }
 }

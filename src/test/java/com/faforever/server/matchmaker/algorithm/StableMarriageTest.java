@@ -1,7 +1,6 @@
 package com.faforever.server.matchmaker.algorithm;
 
-import com.faforever.server.party.Party;
-import com.faforever.server.party.dto.LeaderboardRating;
+import com.faforever.server.matchmaker.dto.SearchRating;
 import io.quarkus.test.component.QuarkusComponentTest;
 import io.quarkus.test.component.SkipInject;
 import jakarta.inject.Inject;
@@ -25,7 +24,6 @@ import static org.hamcrest.Matchers.hasItem;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
-import static org.mockito.Mockito.mock;
 
 /// Ported from the graph and pairing cases of the Python server's `test_matchmaker_algorithm_stable_marriage.py`;
 /// its property tests run here over fixed random seeds. Every search plays as a team of its own, as in 1v1.
@@ -39,7 +37,7 @@ class StableMarriageTest {
     StableMarriage stableMarriage;
 
     private static Search search(double mean, double deviation, int games) {
-        return new Search(mock(Party.class), List.of(new LeaderboardRating(1, games, mean, deviation)), 0);
+        return TestSearches.search(List.of(new SearchRating(games, mean, deviation)), 0);
     }
 
     private static Search search(double mean, double deviation) {
@@ -137,9 +135,9 @@ class StableMarriageTest {
 
     private static List<Team> randomTeams(Random random) {
         return IntStream.range(0, random.nextInt(0, 40))
-                        .mapToObj(_ -> team(new Search(mock(Party.class), IntStream.range(0, random.nextInt(1, 3))
-                                                                                   .mapToObj(_ -> new LeaderboardRating(
-                                                                                           1, random.nextInt(0, 30),
+                        .mapToObj(_ -> team(TestSearches.search(IntStream.range(0, random.nextInt(1, 3))
+                                                                         .mapToObj(_ -> new SearchRating(
+                                                                                 random.nextInt(0, 30),
                                                                                            random.nextInt(0, 2500),
                                                                                            random.nextInt(50, 500)))
                                                                                    .toList(), random.nextInt(0, 10))))
@@ -258,7 +256,7 @@ class StableMarriageTest {
     @Test
     void testTeamThresholdIsItsLeastDemandingSearch() {
         Search demanding = search(1500, 64);
-        Search waiting = new Search(mock(Party.class), List.of(new LeaderboardRating(1, EXPERIENCED, 1500, 64)), 5);
+        Search waiting = TestSearches.search(List.of(new SearchRating(EXPERIENCED, 1500, 64)), 5);
 
         assertEquals(stableMarriage.matchThreshold(team(waiting)),
                      stableMarriage.matchThreshold(new Team(List.of(demanding, waiting))));

@@ -1,13 +1,24 @@
 package com.faforever.server.matchmaker;
 
+import com.faforever.server.config.MatchmakerProperties;
 import com.faforever.server.interceptor.cdi.MDCInterceptor;
+import com.faforever.server.matchmaker.algorithm.Match;
+import com.faforever.server.matchmaker.algorithm.Matchmaker;
+import com.faforever.server.matchmaker.algorithm.MatchmakerResult;
+import com.faforever.server.matchmaker.algorithm.MatchmakerSelector;
+import com.faforever.server.matchmaker.algorithm.Search;
+import com.faforever.server.matchmaker.dto.Leaderboard;
 import com.faforever.server.matchmaker.dto.QueueInfo;
+import com.faforever.server.matchmaker.dto.SearchRating;
+import com.faforever.server.matchmaker.event.MatchFoundEvent;
 import com.faforever.server.matchmaker.event.QueueUpdateEvent;
 import com.faforever.server.message.client.MatchmakerMessage;
 import com.faforever.server.message.client.dto.MatchmakerQueueInfo;
 import com.faforever.server.message.client.dto.MatchmakerState;
 import com.faforever.server.message.service.OutboundLobbyMessage;
 import com.faforever.server.party.Party;
+import com.faforever.server.party.dto.LeaderboardRating;
+import jakarta.annotation.PostConstruct;
 import jakarta.annotation.PreDestroy;
 import jakarta.enterprise.context.Dependent;
 import jakarta.enterprise.event.Event;
@@ -20,47 +31,177 @@ import java.time.Duration;
 import java.time.Instant;
 import java.time.InstantSource;
 import java.time.ZoneOffset;
+import java.util.ArrayList;
+import java.util.List;
 import java.util.Map;
 import java.util.Objects;
+import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.ScheduledExecutorService;
+import java.util.concurrent.ScheduledFuture;
+import java.util.concurrent.TimeUnit;
 import java.util.concurrent.locks.Lock;
 import java.util.concurrent.locks.ReentrantLock;
+import java.util.function.Function;
 import java.util.function.Supplier;
+import java.util.stream.Collectors;
 
 @Slf4j
 @Dependent
 class MatchmakerQueue {
 
+    private static final double INITIALIZER_DEVIATION_INCREASE = 150;
+    private static final double MAX_INITIALIZED_DEVIATION = 250;
+
     private final QueueInfo queueInfo;
+
+    private final Matchmaker matchmaker;
 
     private final Emitter<OutboundLobbyMessage<MatchmakerMessage.Server>> matchmakerEmitter;
 
     private final Event<QueueUpdateEvent> queueUpdateEvent;
 
+    private final Event<MatchFoundEvent> matchFoundEvent;
+
     private final InstantSource instantSource;
-    private final Map<Party, Instant> parties = new ConcurrentHashMap<>();
+    private final MatchLauncher matchLauncher;
+    private final ExecutorService launchExecutor;
+    private final ScheduledExecutorService popScheduler;
+    private final Duration popInterval;
+    private final Map<Party, Search> parties = new ConcurrentHashMap<>();
     private final Lock queueLock = new ReentrantLock();
 
-    private Instant popTime = Instant.now();
+    private final Set<Integer> launchingPlayerIds = ConcurrentHashMap.newKeySet();
+
+    /// When the next pop is due, as the queue info tells the players
+    private volatile Instant popTime;
+    // Guarded by queueLock
+    private @Nullable ScheduledFuture<?> nextPop;
+    private boolean closed;
 
 
     public MatchmakerQueue(QueueInfo queueInfo, @Channel(
                                    "lobby-outbound") Emitter<OutboundLobbyMessage<MatchmakerMessage.Server>> matchmakerEmitter,
-                           Event<QueueUpdateEvent> queueUpdateEvent, InstantSource instantSource) {
+                           Event<QueueUpdateEvent> queueUpdateEvent, Event<MatchFoundEvent> matchFoundEvent,
+                           InstantSource instantSource, MatchmakerSelector matchmakerSelector,
+                           MatchLauncher matchLauncher, @MatchLaunchExecutor ExecutorService launchExecutor,
+                           @QueuePopScheduler ScheduledExecutorService popScheduler,
+                           MatchmakerProperties matchmakerProperties) {
         this.queueInfo = queueInfo;
         this.matchmakerEmitter = matchmakerEmitter;
         this.queueUpdateEvent = queueUpdateEvent;
+        this.matchFoundEvent = matchFoundEvent;
         this.instantSource = instantSource;
+        this.matchmaker = matchmakerSelector.select(queueInfo);
+        this.matchLauncher = matchLauncher;
+        this.launchExecutor = launchExecutor;
+        this.popScheduler = popScheduler;
+        this.popInterval = matchmakerProperties.popInterval();
+        this.popTime = instantSource.instant();
+    }
+
+    @PostConstruct
+    void startPops() {
+        scheduleNextPop();
     }
 
     @PreDestroy
-    void removeAllParties() {
+    void close() {
+        withLock(() -> {
+            closed = true;
+            if (nextPop != null) {
+                nextPop.cancel(false);
+            }
+        });
         parties.keySet().forEach(this::removeParty);
+    }
+
+    /// Runs the matchmaker, then schedules the next pop, so a pop never overlaps the one before and the time until the
+    /// next can depend on how this one went.
+    private void pop() {
+        try (MDCInterceptor.MDCScope _ = queueMdcScope()) {
+            findMatches();
+        } catch (RuntimeException e) {
+            LOG.error("Unable to find matches", e);
+        } finally {
+            scheduleNextPop();
+        }
+    }
+
+    private void scheduleNextPop() {
+        withLock(() -> {
+            if (closed) {
+                return;
+            }
+            Duration delay = nextPopDelay();
+            popTime = instantSource.instant().plus(delay);
+            nextPop = popScheduler.schedule(this::pop, delay.toMillis(), TimeUnit.MILLISECONDS);
+            sendUpdate();
+        });
+    }
+
+    /// Fixed for now; the Python server adapts it to how fast players join the queue.
+    private Duration nextPopDelay() {
+        return popInterval;
+    }
+
+    private void findMatches() {
+        List<Match> matches = withLock(() -> {
+            MatchmakerResult matchmakerResult = matchmaker.find(parties.values(), queueInfo.teamSize(),
+                                                                queueInfo.leaderboard().id());
+            matchmakerResult.unmatched()
+                            .forEach(search -> parties.put(search.party(),
+                                                           new Search(search.party(), search.playerRatings(),
+                                                                      1 + search.failedMatchingAttempts())));
+            matchmakerResult.matches().stream().flatMap(Match::searches).map(Search::party).forEach(parties::remove);
+            if (!matchmakerResult.matches().isEmpty()) {
+                sendUpdate();
+            }
+            return matchmakerResult.matches();
+        });
+
+        matches.forEach(this::launch);
+    }
+
+    /// Tells the players their match was found and launches its game, telling them if that fails.
+    private void launch(Match match) {
+        Set<Party> matchedParties = match.searches().map(Search::party).collect(Collectors.toSet());
+        Set<Integer> playerIds = matchedParties.stream()
+                                               .flatMap(party -> party.getMemberIds().stream())
+                                               .collect(Collectors.toSet());
+        launchingPlayerIds.addAll(playerIds);
+        sendToPlayers(playerIds, new MatchmakerMessage.MatchmakerMatchFoundResponse(queueInfo.name()));
+        matchFoundEvent.fire(new MatchFoundEvent(queueInfo.asQueue(), matchedParties));
+
+        launchExecutor.execute(() -> {
+            try (MDCInterceptor.MDCScope _ = queueMdcScope()) {
+                switch (matchLauncher.launch(match, queueInfo)) {
+                    case MatchLauncher.LaunchOutcome.Launched _ -> {}
+                    case MatchLauncher.LaunchOutcome.Failed failed -> sendToPlayers(
+                            playerIds, new MatchmakerMessage.MatchmakerMatchCancelledResponse(failed.gameId()));
+                }
+            } catch (RuntimeException e) {
+                LOG.error("Unable to launch the game of players {}", playerIds, e);
+                sendToPlayers(playerIds, new MatchmakerMessage.MatchmakerMatchCancelledResponse(null));
+            } finally {
+                launchingPlayerIds.removeAll(playerIds);
+            }
+        });
+    }
+
+    /// Whether a member of the party is in a match of this queue whose game is being launched.
+    boolean isLaunching(Party party) {
+        return party.getMemberIds().stream().anyMatch(launchingPlayerIds::contains);
+    }
+
+    private void sendToPlayers(Set<Integer> playerIds, MatchmakerMessage.Server message) {
+        playerIds.forEach(playerId -> matchmakerEmitter.send(OutboundLobbyMessage.forPlayer(playerId, message)));
     }
 
     void addParty(Party party) {
         withLock(() -> {
-            parties.computeIfAbsent(party, _ -> instantSource.instant());
+            parties.computeIfAbsent(party, this::createSearch);
             sendUpdate();
         });
         MatchmakerMessage.SearchInfo searchInfo = new MatchmakerMessage.SearchInfo(queueInfo.name(),
@@ -70,14 +211,61 @@ class MatchmakerQueue {
     }
 
     void removeParty(Party party) {
-        withLock(() -> {
-            parties.remove(party);
+        boolean removed = withLock(() -> {
+            if (parties.remove(party) == null) {
+                return false;
+            }
             sendUpdate();
+            return true;
         });
+        // Parties are removed from every queue when they change, most of which they aren't searching in
+        if (!removed) {
+            return;
+        }
         MatchmakerMessage.SearchInfo searchInfo = new MatchmakerMessage.SearchInfo(queueInfo.name(),
                                                                                    MatchmakerState.STOP);
         party.getMemberIds()
              .forEach(playerId -> matchmakerEmitter.send(OutboundLobbyMessage.forPlayer(playerId, searchInfo)));
+    }
+
+    private Search createSearch(Party party) {
+        Map<Party.Player, SearchRating> playerRatings = party.getPlayers()
+                                                             .stream()
+                                                             .collect(Collectors.toMap(Function.identity(),
+                                                                                       this::searchRating));
+        return new Search(party, playerRatings, 0);
+    }
+
+    private SearchRating searchRating(Party.Player player) {
+        List<Leaderboard> initializerChain = new ArrayList<>();
+        for (Leaderboard current = queueInfo.leaderboard(); current != null; current = current.initializer()) {
+            initializerChain.add(current);
+        }
+        Leaderboard leaderboard = initializerChain.getFirst();
+        for (Leaderboard source : initializerChain) {
+            LeaderboardRating rating = player.getRating(source.id());
+            if (rating == null) {
+                continue;
+            }
+            if (rating.leaderboardId() == leaderboard.id()) {
+                return new SearchRating(rating.totalGames(), rating.mean(), rating.deviation());
+            }
+            LOG.debug("Player {} has no {} rating, starting from their {} rating", player.getId(),
+                      leaderboard.technicalName(), source.technicalName());
+            return initializedFrom(rating);
+        }
+        LOG.debug("Player {} has no {} rating, starting from the initial rating", player.getId(),
+                  leaderboard.technicalName());
+        return new SearchRating(0, 1500, 500);
+    }
+
+    private static SearchRating initializedFrom(LeaderboardRating rating) {
+        if (rating.deviation() > MAX_INITIALIZED_DEVIATION) {
+            return new SearchRating(rating.totalGames(), rating.mean(), rating.deviation());
+        }
+        return new SearchRating(rating.totalGames(), rating.mean(),
+                                Math.min(rating.deviation() + INITIALIZER_DEVIATION_INCREASE,
+                                         MAX_INITIALIZED_DEVIATION));
     }
 
     boolean matches(QueueInfo queueInfo) {

@@ -2,6 +2,7 @@ package com.faforever.server.matchmaker;
 
 import com.faforever.server.matchmaker.dto.Queue;
 import com.faforever.server.matchmaker.dto.QueueInfo;
+import com.faforever.server.matchmaker.event.MatchFoundEvent;
 import com.faforever.server.matchmaker.event.QueueUpdateEvent;
 import com.faforever.server.message.client.MatchmakerMessage;
 import com.faforever.server.message.client.dto.MatchmakerQueueInfo;
@@ -77,20 +78,18 @@ class MatchmakerQueueRegistry {
     void updateMatchmakerQueues() {
         Set<QueueInfo> queueInfos = Set.copyOf(matchmakerQueueRegistryRepository.loadActiveQueues());
 
-        queueInfos.forEach(queueInfo -> {
-            matchmakerQueues.compute(queueInfo.name(), (_, existingQueue) -> {
-                if (existingQueue == null) {
-                    return matchmakerQueueFactory.create(queueInfo);
-                }
+        queueInfos.forEach(queueInfo -> matchmakerQueues.compute(queueInfo.name(), (_, existingQueue) -> {
+            if (existingQueue == null) {
+                return matchmakerQueueFactory.create(queueInfo);
+            }
 
-                if (!existingQueue.matches(queueInfo)) {
-                    matchmakerQueueFactory.destroy(existingQueue);
-                    return matchmakerQueueFactory.create(queueInfo);
-                }
+            if (!existingQueue.matches(queueInfo)) {
+                matchmakerQueueFactory.destroy(existingQueue);
+                return matchmakerQueueFactory.create(queueInfo);
+            }
 
-                return existingQueue;
-            });
-        });
+            return existingQueue;
+        }));
 
         Set<String> staleQueueNames = new HashSet<>(matchmakerQueues.keySet());
         queueInfos.stream().map(QueueInfo::name).forEach(staleQueueNames::remove);
@@ -112,10 +111,24 @@ class MatchmakerQueueRegistry {
         }
     }
 
+    /// A matched party stops searching in the other queues.
+    void onMatchFound(@Observes MatchFoundEvent matchFoundEvent) {
+        matchmakerQueues.forEach((queueName, matchmakerQueue) -> {
+            if (!queueName.equals(matchFoundEvent.queue().technicalName())) {
+                matchFoundEvent.parties().forEach(matchmakerQueue::removeParty);
+            }
+        });
+    }
+
     void addPartyToQueue(Party party, String queueName) {
         MatchmakerQueue matchmakerQueue = matchmakerQueues.get(queueName);
         if (matchmakerQueue == null) {
             LOG.warn("Matchmaker queue {} no longer exists", queueName);
+            return;
+        }
+
+        if (matchmakerQueues.values().stream().anyMatch(queue -> queue.isLaunching(party))) {
+            LOG.warn("Party can't join queue {} while its match is launching", queueName);
             return;
         }
 

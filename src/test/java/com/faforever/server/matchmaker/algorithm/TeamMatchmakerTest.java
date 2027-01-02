@@ -1,7 +1,6 @@
 package com.faforever.server.matchmaker.algorithm;
 
-import com.faforever.server.party.Party;
-import com.faforever.server.party.dto.LeaderboardRating;
+import com.faforever.server.matchmaker.dto.SearchRating;
 import io.quarkus.test.component.QuarkusComponentTest;
 import io.quarkus.test.component.SkipInject;
 import io.quarkus.test.component.TestConfigProperty;
@@ -33,7 +32,6 @@ import static org.hamcrest.Matchers.lessThanOrEqualTo;
 import static org.hamcrest.Matchers.sameInstance;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertTrue;
-import static org.mockito.Mockito.mock;
 
 /// Ported from the Python server's `test_matchmaker_algorithm_team_matchmaker.py`; its property tests run here
 /// over fixed random seeds.
@@ -53,12 +51,12 @@ class TeamMatchmakerTest {
     @Inject
     TeamMatchmaker matchmaker;
 
-    private static LeaderboardRating rating(double displayedRating, int games) {
-        return new LeaderboardRating(1, games, displayedRating + 300, 100);
+    private static SearchRating rating(double displayedRating, int games) {
+        return new SearchRating(games, displayedRating + 300, 100);
     }
 
     private static Search single(double displayedRating) {
-        return new Search(mock(Party.class), List.of(rating(displayedRating, EXPERIENCED)), 0);
+        return TestSearches.search(List.of(rating(displayedRating, EXPERIENCED)), 0);
     }
 
     private static List<Search> singles(double... displayedRatings) {
@@ -67,11 +65,11 @@ class TeamMatchmakerTest {
 
     /// Like the Python `CombinedSearch` of searches popped off the end of the list: one party of their players.
     private static Search party(List<Search> searches, int count) {
-        List<LeaderboardRating> ratings = new ArrayList<>();
+        List<SearchRating> ratings = new ArrayList<>();
         for (int i = 0; i < count; i++) {
-            ratings.addAll(searches.removeLast().ratings());
+            ratings.addAll(searches.removeLast().playerRatings().values());
         }
-        return new Search(mock(Party.class), ratings, 0);
+        return TestSearches.search(ratings, 0);
     }
 
     private static Team team(Search... searches) {
@@ -159,7 +157,7 @@ class TeamMatchmakerTest {
             int players = 0;
             while (players < teamSize * 2) {
                 int size = random.nextInt(1, Math.min(teamSize, teamSize * 2 - players) + 1);
-                searches.add(new Search(mock(Party.class), IntStream.range(0, size)
+                searches.add(TestSearches.search(IntStream.range(0, size)
                                                                     .mapToObj(_ -> rating(random.nextInt(-500, 2500),
                                                                                           EXPERIENCED))
                                                                     .toList(), 0));
@@ -286,7 +284,7 @@ class TeamMatchmakerTest {
     }
 
     private static Search randomSearch(Random random, int size) {
-        return new Search(mock(Party.class), IntStream.range(0, size)
+        return TestSearches.search(IntStream.range(0, size)
                                                       .mapToObj(_ -> rating(random.nextInt(-500, 3000),
                                                                             random.nextInt(0, 30)))
                                                       .toList(), 0);
@@ -325,12 +323,12 @@ class TeamMatchmakerTest {
     /// Three singles against a party of two and a single, with two newbies among the singles.
     private static Match threeVsThree(double highestRating, int failedMatchingAttempts) {
         Team teamA = team(
-                new Search(mock(Party.class), List.of(rating(highestRating, EXPERIENCED)), failedMatchingAttempts),
-                new Search(mock(Party.class), List.of(rating(1000, 3)), failedMatchingAttempts),
-                new Search(mock(Party.class), List.of(rating(950, EXPERIENCED)), failedMatchingAttempts));
-        Team teamB = team(new Search(mock(Party.class), List.of(rating(1020, EXPERIENCED), rating(980, EXPERIENCED)),
+                TestSearches.search(List.of(rating(highestRating, EXPERIENCED)), failedMatchingAttempts),
+                TestSearches.search(List.of(rating(1000, 3)), failedMatchingAttempts),
+                TestSearches.search(List.of(rating(950, EXPERIENCED)), failedMatchingAttempts));
+        Team teamB = team(TestSearches.search(List.of(rating(1020, EXPERIENCED), rating(980, EXPERIENCED)),
                                      failedMatchingAttempts),
-                          new Search(mock(Party.class), List.of(rating(1010, 5)), failedMatchingAttempts));
+                          TestSearches.search(List.of(rating(1010, 5)), failedMatchingAttempts));
         return new Match(teamA, teamB);
     }
 

@@ -10,6 +10,7 @@ import io.quarkus.test.component.QuarkusComponentTest;
 import io.quarkus.test.component.SkipInject;
 import jakarta.inject.Inject;
 import org.json.JSONException;
+import org.jspecify.annotations.Nullable;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.EnumSource;
@@ -88,10 +89,19 @@ class MessageSerializationTest {
 
     @Test
     void serializeMatchCancelled() throws JSONException {
-        String json = serialize(new MatchmakerMessage.MatchmakerMatchCancelledResponse());
+        String json = serialize(new MatchmakerMessage.MatchmakerMatchCancelledResponse(42));
 
         JSONAssert.assertEquals("""
-                                {"command": "match_cancelled"}
+                                {"command": "match_cancelled", "game_id": 42}
+                                """, json, JSONCompareMode.NON_EXTENSIBLE);
+    }
+
+    @Test
+    void serializeMatchCancelledWithoutGame() throws JSONException {
+        String json = serialize(new MatchmakerMessage.MatchmakerMatchCancelledResponse(null));
+
+        JSONAssert.assertEquals("""
+                                {"command": "match_cancelled", "game_id": null}
                                 """, json, JSONCompareMode.NON_EXTENSIBLE);
     }
 
@@ -361,6 +371,6 @@ class MessageSerializationTest {
 
     @Test
     void unknownFactionDeserializesToNull() {
-        assertThat(jsonMapper.readValue("\"unknown\"", Faction.class), nullValue());
+        assertThat(jsonMapper.<@Nullable Faction>readValue("\"unknown\"", Faction.class), nullValue());
     }
 }

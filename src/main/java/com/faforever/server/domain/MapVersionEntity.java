@@ -14,7 +14,7 @@ import lombok.NoArgsConstructor;
 @Table(name = "map_version")
 @NoArgsConstructor(access = AccessLevel.PROTECTED)
 @SuppressWarnings("NullAway.Init")
-public class MapVersionEntity extends AbstractEntity {
+public class MapVersionEntity extends ReadableEntity {
 
     @Column(name = "folder_name")
     private String mapFolderName;

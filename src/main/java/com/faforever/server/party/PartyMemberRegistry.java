@@ -8,7 +8,6 @@ import com.faforever.server.message.service.InboundLobbyMessage;
 import com.faforever.server.message.service.PlayerSessionState;
 import com.faforever.server.message.service.RatingUpdate;
 import com.faforever.server.micrometer.PlayerSessionStateResolver;
-import com.faforever.server.party.dto.Leaderboard;
 import io.micrometer.core.annotation.Timed;
 import io.micrometer.core.aop.MeterTag;
 import io.quarkus.scheduler.Scheduled;
@@ -109,6 +108,17 @@ public class PartyMemberRegistry {
         return party.isOwner(player) ? Optional.of(party) : Optional.empty();
     }
 
+    /// Makes the session the player's primary session, the one their games are launched in.
+    public void setPrimarySession(int playerId, long sessionId) {
+        partyMemberMap.compute(playerId, (id, partyPlayer) -> {
+            if (partyPlayer == null) {
+                partyPlayer = initializePlayer(id);
+            }
+            partyPlayer.setPrimarySession(sessionId);
+            return partyPlayer;
+        });
+    }
+
     private Party.Player getOrCreatePartyMember(long sessionId, int playerId) {
         return partyMemberMap.compute(playerId, (id, partyPlayer) -> {
             if (partyPlayer == null) {
@@ -188,16 +198,17 @@ public class PartyMemberRegistry {
             return;
         }
 
-        Leaderboard leaderboard = partyMemberRegistryRepository.loadLeaderboard(
+        Integer leaderboardId = partyMemberRegistryRepository.loadLeaderboardId(
                 ratingUpdate.leaderboardTechnicalName());
-        if (leaderboard == null) {
+        if (leaderboardId == null) {
             LOG.warn("Ignoring rating update for unknown leaderboard {}", ratingUpdate.leaderboardTechnicalName());
             return;
         }
 
-        LOG.debug("Updating {} rating after game id {}", leaderboard.technicalName(), ratingUpdate.gameId());
+        LOG.debug("Updating {} rating after game id {}", ratingUpdate.leaderboardTechnicalName(),
+                  ratingUpdate.gameId());
         partyMemberMap.computeIfPresent(ratingUpdate.playerId(), (_, player) -> {
-            player.applyRatedGame(leaderboard.id(), ratingUpdate.newRatingMean(), ratingUpdate.newRatingDeviation());
+            player.applyRatedGame(leaderboardId, ratingUpdate.newRatingMean(), ratingUpdate.newRatingDeviation());
             return player;
         });
     }
@@ -249,7 +260,9 @@ public class PartyMemberRegistry {
 
                 if (!party.admit(player)) {
                     LOG.warn("Player was not invited {} to party", player.getId());
+                    return;
                 }
+                player.setPrimarySession(message.sessionId());
             }
             case PartyMessage.InviteToPartyRequest(_, int recipientId) -> {
                 Party party = player.getActiveParty();

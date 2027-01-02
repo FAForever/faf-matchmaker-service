@@ -1,7 +1,6 @@
 package com.faforever.server.matchmaker.algorithm;
 
-import com.faforever.server.party.Party;
-import com.faforever.server.party.dto.LeaderboardRating;
+import com.faforever.server.matchmaker.dto.SearchRating;
 import io.quarkus.test.component.QuarkusComponentTest;
 import jakarta.inject.Inject;
 import org.junit.jupiter.api.Test;
@@ -19,7 +18,6 @@ import static org.hamcrest.Matchers.hasItem;
 import static org.hamcrest.Matchers.is;
 import static org.hamcrest.Matchers.not;
 import static org.junit.jupiter.api.Assertions.assertEquals;
-import static org.mockito.Mockito.mock;
 
 /// Ported from the matchmaker cases of the Python server's `test_matchmaker_algorithm_stable_marriage.py`;
 /// [StableMarriageTest] has the graph and pairing cases.
@@ -34,7 +32,7 @@ class StableMarriageMatchmakerTest {
     StableMarriageMatchmaker matchmaker;
 
     private static Search search(double mean, double deviation, int games, int failedMatchingAttempts) {
-        return new Search(mock(Party.class), List.of(new LeaderboardRating(1, games, mean, deviation)),
+        return TestSearches.search(List.of(new SearchRating(games, mean, deviation)),
                           failedMatchingAttempts);
     }
 

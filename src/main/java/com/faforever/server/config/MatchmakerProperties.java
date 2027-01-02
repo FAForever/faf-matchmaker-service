@@ -3,6 +3,9 @@ package com.faforever.server.config;
 import io.smallrye.config.ConfigMapping;
 import io.smallrye.config.WithDefault;
 
+import java.time.Duration;
+import java.util.List;
+
 /// Matchmaker settings. The defaults are the Python server's.
 @ConfigMapping(prefix = "faf.matchmaker")
 public interface MatchmakerProperties {
@@ -80,8 +83,58 @@ public interface MatchmakerProperties {
     @WithDefault("0.6")
     double newbieSearchExpansionMax();
 
+    /// How long a queue waits after finding matches before it tries again.
+    @WithDefault("30s")
+    Duration popInterval();
+
     /// The TrueSkill environment, the same as the rating service's.
     TrueSkill trueskill();
+
+    /// Choosing the maps of matchmaker games.
+    Maps maps();
+
+    /// Launching matchmaker games through the game service.
+    Launch launch();
+
+    interface Maps {
+
+        /// Which of a game's players' displayed ratings pick the map pool.
+        @WithDefault("mean")
+        MapPoolRating mapPoolRating();
+
+        /// How many of each player's most recent games of the queue, within the last day, count as played maps. More
+        /// of them avoid more maps, which works against the players' vetoes when the pool is small.
+        @WithDefault("1")
+        int antiRepetitionLimit();
+
+        /// A played map's weight moves to unplayed maps weighted at least this share of it, trying each threshold in
+        /// turn. Higher thresholds only move it to maps about as likely, lower ones allow more varied replacements.
+        @WithDefault("0.75,0.5")
+        List<Double> antiRepetitionWeightBaseThresholds();
+
+        /// How much maps played several times, or by several players, are avoided: closer to 1 avoids them less,
+        /// closer to 0 more.
+        @WithDefault("0.8")
+        double antiRepetitionRepeatCountsFactor();
+    }
+
+    enum MapPoolRating {
+        MEAN,
+        MIN,
+        MAX
+    }
+
+    interface Launch {
+
+        /// How long to wait for the game service to answer a launch request.
+        @WithDefault("10s")
+        Duration requestTimeout();
+
+        /// How long to wait for the game service to report whether an accepted game launched. The game service
+        /// times out the launch itself, so this only guards against a lost result.
+        @WithDefault("5m")
+        Duration resultTimeout();
+    }
 
     interface TrueSkill {
 

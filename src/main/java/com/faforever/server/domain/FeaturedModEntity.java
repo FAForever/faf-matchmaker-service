@@ -14,7 +14,7 @@ import lombok.NoArgsConstructor;
 @Table(name = "game_featuredMods")
 @NoArgsConstructor(access = AccessLevel.PROTECTED)
 @SuppressWarnings("NullAway.Init")
-public class FeaturedModEntity extends AbstractEntity {
+public class FeaturedModEntity extends ReadableEntity {
 
     @Column(name = "gamemod")
     private String technicalName;

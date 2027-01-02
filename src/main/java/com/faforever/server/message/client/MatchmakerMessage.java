@@ -84,7 +84,11 @@ public sealed interface MatchmakerMessage {
         public static final String COMMAND = "match_found";
     }
 
-    record MatchmakerMatchCancelledResponse() implements Server {
+    /// @param gameId the game that failed to launch, if the game service created one
+    record MatchmakerMatchCancelledResponse(
+            @Nullable
+            Integer gameId
+    ) implements Server {
         public static final String COMMAND = "match_cancelled";
     }
 

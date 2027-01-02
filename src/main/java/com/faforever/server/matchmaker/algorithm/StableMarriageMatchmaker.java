@@ -12,12 +12,12 @@ import java.util.List;
 @Slf4j
 @ApplicationScoped
 @RequiredArgsConstructor
-public class StableMarriageMatchmaker implements Matchmaker {
+class StableMarriageMatchmaker implements Matchmaker {
 
     private final StableMarriage stableMarriage;
 
     @Override
-    public MatchmakerResult find(Collection<Search> searches, int teamSize, double ratingPeak) {
+    public MatchmakerResult find(Collection<Search> searches, int teamSize, int leaderboardId) {
         if (teamSize != 1) {
             LOG.error("Invalid team size {} for the stable marriage matchmaker will be ignored", teamSize);
         }

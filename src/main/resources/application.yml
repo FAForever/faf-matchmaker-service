@@ -41,6 +41,7 @@ faf:
   matchmaker-lock-duration: 1m
   # Read through MatchmakerProperties, which documents them
   matchmaker:
+    pop-interval: ${MATCHMAKER_POP_INTERVAL:30s}
     newbie-min-games: ${MATCHMAKER_NEWBIE_MIN_GAMES:10}
     newbie-base-mean: ${MATCHMAKER_NEWBIE_BASE_MEAN:500}
     top-player-min-rating: ${MATCHMAKER_TOP_PLAYER_MIN_RATING:2000}
@@ -68,6 +69,15 @@ faf:
     maximum-newbie-time-bonus: ${MATCHMAKER_MAXIMUM_NEWBIE_TIME_BONUS:3.0}
     minority-bonus: ${MATCHMAKER_MINORITY_BONUS:1}
     minority-bonus-rating-range: ${MATCHMAKER_MINORITY_BONUS_RATING_RANGE:1250}
+    maps:
+      # mean, min or max of the players' displayed ratings
+      map-pool-rating: ${MATCHMAKER_MAP_POOL_RATING:mean}
+      anti-repetition-limit: ${MATCHMAKER_ANTI_REPETITION_LIMIT:1}
+      anti-repetition-weight-base-thresholds: ${MATCHMAKER_ANTI_REPETITION_WEIGHT_BASE_THRESHOLDS:0.75,0.5}
+      anti-repetition-repeat-counts-factor: ${MATCHMAKER_ANTI_REPETITION_REPEAT_COUNTS_FACTOR:0.8}
+    launch:
+      request-timeout: ${MATCHMAKER_LAUNCH_REQUEST_TIMEOUT:10s}
+      result-timeout: ${MATCHMAKER_LAUNCH_RESULT_TIMEOUT:5m}
 
 # Shared by the application's channels and the integration test channels
 reference:
@@ -212,7 +222,7 @@ mp:
           durable: true
           exclusive: false
           auto-delete: false
-        routing-keys: ""
+        routing-keys: "#"
         consumer-exclusive: true
       player-lock-response:
         connector: smallrye-rabbitmq
@@ -224,7 +234,7 @@ mp:
           durable: true
           exclusive: false
           auto-delete: false
-        routing-keys: ""
+        routing-keys: "#"
         consumer-exclusive: true
       rating-updates:
         connector: smallrye-rabbitmq

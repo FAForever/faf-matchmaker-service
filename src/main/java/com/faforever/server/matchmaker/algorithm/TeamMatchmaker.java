@@ -2,6 +2,7 @@ package com.faforever.server.matchmaker.algorithm;
 
 import com.faforever.server.config.MatchmakerProperties;
 import jakarta.enterprise.context.ApplicationScoped;
+import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 
 import java.util.ArrayDeque;
@@ -28,17 +29,16 @@ import java.util.Set;
 /// 5. Drop the games below the minimum quality, then greedily take the best games whose searches don't overlap.
 @Slf4j
 @ApplicationScoped
-public class TeamMatchmaker implements Matchmaker {
+@RequiredArgsConstructor
+class TeamMatchmaker implements Matchmaker {
 
     /// Added per player to each search's rating during Karmarkar-Karp. It makes every value positive, which the
     /// heuristic needs, and pushes it strongly towards giving both teams the same number of players.
     private static final double KARMARKAR_KARP_PLAYER_OFFSET = 5000;
 
-    private final MatchmakerProperties properties;
+    private final TeamMatchmakerRepository teamMatchmakerRepository;
 
-    TeamMatchmaker(MatchmakerProperties properties) {
-        this.properties = properties;
-    }
+    private final MatchmakerProperties properties;
 
     /// A possible game and its quality, which is this matchmaker's own measure and not the TrueSkill quality.
     record GameCandidate(
@@ -47,13 +47,15 @@ public class TeamMatchmaker implements Matchmaker {
     ) {}
 
     @Override
-    public MatchmakerResult find(Collection<Search> searches, int teamSize, double ratingPeak) {
+    public MatchmakerResult find(Collection<Search> searches, int teamSize, int leaderboardId) {
         if (searches.isEmpty()) {
             return new MatchmakerResult(List.of(), List.of());
         }
 
+        double ratingPeak = teamMatchmakerRepository.loadRatingPeak(leaderboardId);
+
         List<Search> searchesSorted = searches.stream()
-                                              .sorted(Comparator.comparingDouble(Search::averageRating))
+                                              .sorted(Comparator.comparingDouble(Search::averageDisplayedRating))
                                               .toList();
         LOG.debug("Starting team matchmaking for searches {}", searchesSorted);
 
@@ -173,7 +175,7 @@ public class TeamMatchmaker implements Matchmaker {
 
         Match match = new Match(new Team(teamA), new Team(teamB));
         LOG.debug("Made teams with target cumulative rating {} and average rating {}: {} ({}) vs {} ({})",
-                  participants.stream().mapToDouble(Search::cumulativeRating).sum() / 2, averageRating, teamA,
+                  participants.stream().mapToDouble(Search::cumulativeDisplayedRating).sum() / 2, averageRating, teamA,
                   match.teamA().cumulativeRating(), teamB, match.teamB().cumulativeRating());
         return Optional.of(match);
     }
@@ -215,7 +217,7 @@ public class TeamMatchmaker implements Matchmaker {
     ) implements Container {}
 
     /// Partitions the searches with the largest differencing method
-    /// (https://en.wikipedia.org/wiki/Largest_differencing_method). Needs at least two searches.
+    /// ([...](https://en.wikipedia.org/wiki/Largest_differencing_method)). Needs at least two searches.
     private static KarmarkarKarpPartition runKarmarkarKarp(List<Search> searches) {
         LOG.debug("Running Karmarkar-Karp to partition the teams");
 
@@ -223,7 +225,7 @@ public class TeamMatchmaker implements Matchmaker {
         List<Container> containers = new ArrayList<>(searches.stream()
                                                              .<Container>map(search -> new Leaf(
                                                                      KARMARKAR_KARP_PLAYER_OFFSET * search.size()
-                                                                     + search.cumulativeRating(), search))
+                                                                     + search.cumulativeDisplayedRating(), search))
                                                              .sorted(Comparator.comparingDouble(Container::rating))
                                                              .toList());
 
@@ -286,13 +288,14 @@ public class TeamMatchmaker implements Matchmaker {
         double minorityBonus = 0;
         List<Double> ratings = new ArrayList<>();
         for (Search search : match.searches().toList()) {
-            ratings.add(search.averageRating());
+            ratings.add(search.averageDisplayedRating());
             // The time bonus of a game doesn't depend on the team size or on whether its players are premade.
             double normalizedSize = (double) search.size() / teamSize;
             double searchTimeBonus = search.failedMatchingAttempts() * properties.timeBonus() * normalizedSize;
             timeBonus += Math.min(searchTimeBonus, properties.maximumTimeBonus() * normalizedSize);
 
-            long newbies = search.ratings()
+            long newbies = search.playerRatings()
+                                 .values()
                                  .stream()
                                  .filter(rating -> rating.totalGames() <= properties.newbieMinGames())
                                  .count();
@@ -300,7 +303,8 @@ public class TeamMatchmaker implements Matchmaker {
                                        / teamSize;
             newbieBonus += Math.min(searchNewbieBonus, properties.maximumNewbieTimeBonus() * newbies / teamSize);
 
-            minorityBonus += Math.pow((search.averageRating() - ratingPeak) / properties.minorityBonusRatingRange(), 4)
+            minorityBonus += Math.pow(
+                    (search.averageDisplayedRating() - ratingPeak) / properties.minorityBonusRatingRange(), 4)
                              * normalizedSize * properties.minorityBonus();
         }
         minorityBonus = Math.min(minorityBonus, properties.minorityBonus());
@@ -352,7 +356,7 @@ public class TeamMatchmaker implements Matchmaker {
     }
 
     private static double averageRating(List<Search> searches) {
-        return searches.stream().mapToDouble(Search::cumulativeRating).sum()
+        return searches.stream().mapToDouble(Search::cumulativeDisplayedRating).sum()
                / searches.stream().mapToInt(Search::size).sum();
     }
 

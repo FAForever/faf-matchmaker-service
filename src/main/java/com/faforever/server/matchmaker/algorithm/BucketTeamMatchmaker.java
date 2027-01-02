@@ -15,9 +15,9 @@ import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
-import java.util.Random;
 import java.util.SequencedSet;
 import java.util.Set;
+import java.util.SplittableRandom;
 import java.util.random.RandomGenerator;
 
 /// Team matchmaker ported from the Python server's `BucketTeamMatchmaker`, which the [TeamMatchmaker] replaced there.
@@ -29,7 +29,7 @@ import java.util.random.RandomGenerator;
 /// balancing, as a last resort.
 @Slf4j
 @ApplicationScoped
-public class BucketTeamMatchmaker implements Matchmaker {
+class BucketTeamMatchmaker implements Matchmaker {
 
     /// Single players within this rating of a bucket's pivot go in its bucket.
     private static final double BUCKET_RATING_RANGE = 100;
@@ -40,7 +40,7 @@ public class BucketTeamMatchmaker implements Matchmaker {
     @Inject
     BucketTeamMatchmaker(StableMarriage stableMarriage) {
         // Random is thread safe, unlike most RandomGenerators
-        this(stableMarriage, new Random());
+        this(stableMarriage, new SplittableRandom());
     }
 
     /// @param random picks the bucket pivots and which single players of a bucket form teams there
@@ -63,7 +63,7 @@ public class BucketTeamMatchmaker implements Matchmaker {
     ) {}
 
     @Override
-    public MatchmakerResult find(Collection<Search> searches, int teamSize, double ratingPeak) {
+    public MatchmakerResult find(Collection<Search> searches, int teamSize, int leaderboardId) {
         List<Team> teams = new ArrayList<>();
         List<Search> needTeam = new ArrayList<>();
         for (Search search : searches) {

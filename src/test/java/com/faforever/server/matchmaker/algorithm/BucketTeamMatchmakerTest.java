@@ -1,7 +1,6 @@
 package com.faforever.server.matchmaker.algorithm;
 
-import com.faforever.server.party.Party;
-import com.faforever.server.party.dto.LeaderboardRating;
+import com.faforever.server.matchmaker.dto.SearchRating;
 import io.quarkus.test.component.QuarkusComponentTest;
 import io.quarkus.test.component.SkipInject;
 import jakarta.inject.Inject;
@@ -28,7 +27,6 @@ import static org.hamcrest.Matchers.lessThan;
 import static org.hamcrest.Matchers.lessThanOrEqualTo;
 import static org.hamcrest.Matchers.not;
 import static org.junit.jupiter.api.Assertions.assertEquals;
-import static org.mockito.Mockito.mock;
 
 /// Ported from the Python server's `test_matchmaker_algorithm_bucket_teams.py`. Its random cases run here over fixed
 /// random seeds.
@@ -49,17 +47,17 @@ class BucketTeamMatchmakerTest {
         matchmaker = new BucketTeamMatchmaker(stableMarriage, new Random(1));
     }
 
-    private static LeaderboardRating rating(double mean, double deviation) {
-        return new LeaderboardRating(1, EXPERIENCED, mean, deviation);
+    private static SearchRating rating(double mean, double deviation) {
+        return new SearchRating(EXPERIENCED, mean, deviation);
     }
 
-    private static Search search(LeaderboardRating... ratings) {
-        return new Search(mock(Party.class), List.of(ratings), 0);
+    private static Search search(SearchRating... ratings) {
+        return TestSearches.search(List.of(ratings), 0);
     }
 
     /// A party of `players` players with the default rating of 1500 ± 500.
     private static Search party(int players) {
-        return new Search(mock(Party.class), IntStream.range(0, players).mapToObj(_ -> rating(1500, 500)).toList(), 0);
+        return TestSearches.search(IntStream.range(0, players).mapToObj(_ -> rating(1500, 500)).toList(), 0);
     }
 
     private static List<Search> parties(int count, int players) {
@@ -67,7 +65,10 @@ class BucketTeamMatchmakerTest {
     }
 
     private static List<Double> means(Team team) {
-        return team.searches().stream().flatMap(search -> search.ratings().stream()).map(LeaderboardRating::mean)
+        return team.searches()
+                   .stream()
+                   .flatMap(search -> search.playerRatings().values().stream())
+                   .map(SearchRating::mean)
                    .toList();
     }
 

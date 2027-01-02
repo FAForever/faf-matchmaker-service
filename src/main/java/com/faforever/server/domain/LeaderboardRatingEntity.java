@@ -14,7 +14,7 @@ import lombok.NoArgsConstructor;
 @Table(name = "leaderboard_rating")
 @NoArgsConstructor(access = AccessLevel.PROTECTED)
 @SuppressWarnings("NullAway.Init")
-public class LeaderboardRatingEntity extends AbstractEntity {
+public class LeaderboardRatingEntity extends ReadableEntity {
 
     @Column(name = "login_id")
     private int playerId;

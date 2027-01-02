@@ -14,7 +14,7 @@ import lombok.NoArgsConstructor;
 @Table(name = "login")
 @NoArgsConstructor(access = AccessLevel.PROTECTED)
 @SuppressWarnings("NullAway.Init")
-public class PlayerEntity extends AbstractEntity {
+public class PlayerEntity extends ReadableEntity {
 
     @Column(name = "login")
     private String name;

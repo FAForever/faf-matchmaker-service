@@ -42,6 +42,7 @@ dependencies {
     implementation(libs.quarkus.micrometer.registry.prometheus)
     implementation(libs.quarkus.smallrye.health)
     implementation(libs.micrometer.java21)
+    implementation(libs.commons.codec)
 
     implementation(libs.jakarta.data.api)
     annotationProcessor(libs.quarkus.data.processor)

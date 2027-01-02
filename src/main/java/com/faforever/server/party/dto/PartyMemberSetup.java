@@ -4,6 +4,7 @@ import java.util.Set;
 
 public record PartyMemberSetup(
         int id,
+        PlayerName playerName,
         Set<LeaderboardRating> leaderboardRatings
 ) {
     public PartyMemberSetup {

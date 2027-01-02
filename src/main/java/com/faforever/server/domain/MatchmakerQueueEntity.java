@@ -18,7 +18,7 @@ import org.hibernate.type.SqlTypes;
 @Table(name = "matchmaker_queue")
 @NoArgsConstructor(access = AccessLevel.PROTECTED)
 @SuppressWarnings("NullAway.Init")
-public class MatchmakerQueueEntity extends AbstractEntity {
+public class MatchmakerQueueEntity extends ReadableEntity {
 
     @Column(name = "technical_name")
     private String technicalName;

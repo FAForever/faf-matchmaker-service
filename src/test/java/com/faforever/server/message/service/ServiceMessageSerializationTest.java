@@ -318,12 +318,12 @@ class ServiceMessageSerializationTest {
     @Test
     void serializeOutboundLobbyMessageForAll() throws JSONException {
         String json = jsonMapper.writeValueAsString(
-                OutboundLobbyMessage.forAll(new MatchmakerMessage.MatchmakerMatchCancelledResponse()));
+                OutboundLobbyMessage.forAll(new MatchmakerMessage.MatchmakerMatchCancelledResponse(42)));
 
         JSONAssert.assertEquals("""
                                 {
                                   "target": {"@type": "all"},
-                                  "message": {"command": "match_cancelled"}
+                                  "message": {"command": "match_cancelled", "game_id": 42}
                                 }
                                 """, json, JSONCompareMode.NON_EXTENSIBLE);
     }
