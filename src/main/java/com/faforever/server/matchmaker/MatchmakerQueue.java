@@ -32,6 +32,7 @@ import java.time.Instant;
 import java.time.InstantSource;
 import java.time.ZoneOffset;
 import java.util.ArrayList;
+import java.util.Collection;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
@@ -66,6 +67,7 @@ class MatchmakerQueue {
 
     private final InstantSource instantSource;
     private final MatchLauncher matchLauncher;
+    private final PlayerLocker playerLocker;
     private final ExecutorService launchExecutor;
     private final ScheduledExecutorService popScheduler;
     private final Duration popInterval;
@@ -85,7 +87,8 @@ class MatchmakerQueue {
                                    "lobby-outbound") Emitter<OutboundLobbyMessage<MatchmakerMessage.Server>> matchmakerEmitter,
                            Event<QueueUpdateEvent> queueUpdateEvent, Event<MatchFoundEvent> matchFoundEvent,
                            InstantSource instantSource, MatchmakerSelector matchmakerSelector,
-                           MatchLauncher matchLauncher, @MatchLaunchExecutor ExecutorService launchExecutor,
+                           MatchLauncher matchLauncher, PlayerLocker playerLocker,
+                           @MatchLaunchExecutor ExecutorService launchExecutor,
                            @QueuePopScheduler ScheduledExecutorService popScheduler,
                            MatchmakerProperties matchmakerProperties) {
         this.queueInfo = queueInfo;
@@ -95,6 +98,7 @@ class MatchmakerQueue {
         this.instantSource = instantSource;
         this.matchmaker = matchmakerSelector.select(queueInfo);
         this.matchLauncher = matchLauncher;
+        this.playerLocker = playerLocker;
         this.launchExecutor = launchExecutor;
         this.popScheduler = popScheduler;
         this.popInterval = matchmakerProperties.popInterval();
@@ -178,21 +182,57 @@ class MatchmakerQueue {
             try (MDCInterceptor.MDCScope _ = queueMdcScope()) {
                 switch (matchLauncher.launch(match, queueInfo)) {
                     case MatchLauncher.LaunchOutcome.Launched _ -> {}
-                    case MatchLauncher.LaunchOutcome.Failed failed -> sendToPlayers(
-                            playerIds, new MatchmakerMessage.MatchmakerMatchCancelledResponse(failed.gameId()));
+                    case MatchLauncher.LaunchOutcome.Failed failed -> cancel(playerIds, failed.gameId());
                 }
             } catch (RuntimeException e) {
                 LOG.error("Unable to launch the game of players {}", playerIds, e);
-                sendToPlayers(playerIds, new MatchmakerMessage.MatchmakerMatchCancelledResponse(null));
+                cancel(playerIds, null);
             } finally {
                 launchingPlayerIds.removeAll(playerIds);
             }
         });
     }
 
+    /// The launch request consumes the locks only if it reached the game service, so they are released in case it
+    /// didn't.
+    private void cancel(Set<Integer> playerIds, @Nullable Integer gameId) {
+        playerLocker.release(playerIds);
+        sendToPlayers(playerIds, new MatchmakerMessage.MatchmakerMatchCancelledResponse(gameId));
+    }
+
     /// Whether a member of the party is in a match of this queue whose game is being launched.
     boolean isLaunching(Party party) {
-        return party.getMemberIds().stream().anyMatch(launchingPlayerIds::contains);
+        return party.getMemberIds().stream().anyMatch(this::isLaunching);
+    }
+
+    boolean isLaunching(int playerId) {
+        return launchingPlayerIds.contains(playerId);
+    }
+
+    /// Whether the player is in a party searching in this queue.
+    boolean isSearching(int playerId) {
+        return searchingPlayerIds().contains(playerId);
+    }
+
+    /// The players of the parties searching in this queue.
+    Set<Integer> searchingPlayerIds() {
+        return parties.values()
+                      .stream()
+                      .flatMap(search -> search.playerRatings().keySet().stream())
+                      .map(Party.Player::getId)
+                      .collect(Collectors.toSet());
+    }
+
+    /// The parties searching in this queue with any of the players.
+    Set<Party> partiesWith(Collection<Integer> playerIds) {
+        return parties.values()
+                      .stream()
+                      .filter(search -> search.playerRatings()
+                                              .keySet()
+                                              .stream()
+                                              .anyMatch(player -> playerIds.contains(player.getId())))
+                      .map(Search::party)
+                      .collect(Collectors.toSet());
     }
 
     private void sendToPlayers(Set<Integer> playerIds, MatchmakerMessage.Server message) {

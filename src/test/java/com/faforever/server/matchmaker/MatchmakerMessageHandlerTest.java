@@ -5,9 +5,12 @@ import com.faforever.server.message.client.dto.MatchmakerState;
 import com.faforever.server.message.service.InboundLobbyMessage;
 import com.faforever.server.party.Party;
 import com.faforever.server.party.PartyMemberRegistry;
+import com.faforever.server.testutil.CallerThreadExecutorService;
 import io.quarkus.test.InjectMock;
 import io.quarkus.test.component.QuarkusComponentTest;
+import jakarta.enterprise.inject.Produces;
 import jakarta.inject.Inject;
+import jakarta.inject.Singleton;
 import org.junit.jupiter.api.Test;
 import org.mockito.InOrder;
 
@@ -22,7 +25,7 @@ import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
 
-@QuarkusComponentTest
+@QuarkusComponentTest(PlayerMessageQueues.class)
 class MatchmakerMessageHandlerTest {
 
     private static final int PLAYER_ID = 1;
@@ -73,5 +76,24 @@ class MatchmakerMessageHandlerTest {
 
         verifyNoInteractions(matchmakerQueueRegistry);
         verify(partyMemberRegistry, never()).setPrimarySession(anyInt(), anyLong());
+    }
+
+    @Test
+    void testQueueInfoAnswered() {
+        matchmakerMessageHandler.handleMatchmakerMessage(new InboundLobbyMessage<>(
+                SESSION_ID, PLAYER_ID, new MatchmakerMessage.MatchmakerInfoRequest("request")));
+
+        verify(matchmakerQueueRegistry).sendQueueInfo("request", SESSION_ID);
+    }
+
+    static class Producers {
+
+        /// Handles each queued message right away
+        @Produces
+        @Singleton
+        @PlayerMessageExecutor
+        CallerThreadExecutorService playerMessageExecutor() {
+            return new CallerThreadExecutorService();
+        }
     }
 }

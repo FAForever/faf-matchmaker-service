@@ -59,6 +59,7 @@ class MatchmakerQueueTest {
     private final Event<MatchFoundEvent> matchFoundEvent = mock();
     private final Matchmaker matchmaker = mock();
     private final MatchLauncher matchLauncher = mock();
+    private final PlayerLocker playerLocker = mock();
     private final List<Collection<Search>> searchesPerPop = new ArrayList<>();
 
     private MatchmakerQueue queue;
@@ -76,7 +77,7 @@ class MatchmakerQueueTest {
         });
 
         queue = new MatchmakerQueue(QUEUE_INFO, emitter, queueUpdateEvent, matchFoundEvent, instantSource,
-                                    matchmakerSelector, matchLauncher, new CallerThreadExecutorService(),
+                                    matchmakerSelector, matchLauncher, playerLocker, new CallerThreadExecutorService(),
                                     popScheduler, properties);
         queue.startPops();
     }
@@ -168,6 +169,7 @@ class MatchmakerQueueTest {
         verifySent(2, matchFound);
         verify(matchFoundEvent).fire(new MatchFoundEvent(QUEUE_INFO.asQueue(), Set.of(party, otherParty)));
         verify(matchLauncher).launch(any(), any());
+        verify(playerLocker, never()).release(any());
         verify(emitter, never()).send(OutboundLobbyMessage.forPlayer(
                 1, new MatchmakerMessage.MatchmakerMatchCancelledResponse(GAME_ID)));
         assertEquals(0, queue.asMessage().numberOfPlayers());
@@ -184,6 +186,7 @@ class MatchmakerQueueTest {
 
         verifySent(1, new MatchmakerMessage.MatchmakerMatchCancelledResponse(GAME_ID));
         verifySent(2, new MatchmakerMessage.MatchmakerMatchCancelledResponse(GAME_ID));
+        verify(playerLocker).release(Set.of(1, 2));
     }
 
     @Test
@@ -196,6 +199,19 @@ class MatchmakerQueueTest {
         popScheduler.advance(POP_INTERVAL);
 
         verifySent(1, new MatchmakerMessage.MatchmakerMatchCancelledResponse(null));
+        verify(playerLocker).release(Set.of(1, 2));
+    }
+
+    @Test
+    void testSearchingPlayers() {
+        Party party = party(1);
+        queue.addParty(party);
+        queue.addParty(party(2));
+
+        assertTrue(queue.isSearching(1));
+        assertFalse(queue.isSearching(3));
+        assertEquals(Set.of(1, 2), queue.searchingPlayerIds());
+        assertEquals(Set.of(party), queue.partiesWith(Set.of(1, 3)));
     }
 
     @Test

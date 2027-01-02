@@ -83,6 +83,16 @@ public interface MatchmakerProperties {
     @WithDefault("0.6")
     double newbieSearchExpansionMax();
 
+    /// How long to wait for the game service to answer a request to lock a player for a queue.
+    @WithDefault("10s")
+    Duration lockRequestTimeout();
+
+    /// How often the locks of the searching players are renewed, well within `faf.matchmaker-lock-duration`, so a
+    /// renewal the game service misses doesn't let a lock expire.
+    @SuppressWarnings("unused")
+    @WithDefault("20s")
+    Duration lockRenewalInterval();
+
     /// How long a queue waits after finding matches before it tries again.
     @WithDefault("30s")
     Duration popInterval();

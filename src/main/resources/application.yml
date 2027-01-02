@@ -42,6 +42,8 @@ faf:
   # Read through MatchmakerProperties, which documents them
   matchmaker:
     pop-interval: ${MATCHMAKER_POP_INTERVAL:30s}
+    lock-request-timeout: ${MATCHMAKER_LOCK_REQUEST_TIMEOUT:10s}
+    lock-renewal-interval: ${MATCHMAKER_LOCK_RENEWAL_INTERVAL:20s}
     newbie-min-games: ${MATCHMAKER_NEWBIE_MIN_GAMES:10}
     newbie-base-mean: ${MATCHMAKER_NEWBIE_BASE_MEAN:500}
     top-player-min-rating: ${MATCHMAKER_TOP_PLAYER_MIN_RATING:2000}

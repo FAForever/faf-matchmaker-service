@@ -41,6 +41,7 @@ import java.util.Arrays;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
 import java.util.Optional;
 import java.util.Set;
 import java.util.concurrent.CompletableFuture;
@@ -49,6 +50,7 @@ import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.TimeoutException;
+import java.util.stream.Collectors;
 
 import static org.hamcrest.MatcherAssert.assertThat;
 import static org.hamcrest.Matchers.contains;
@@ -83,7 +85,7 @@ class MatchLauncherTest {
     @Inject
     MatchLauncher matchLauncher;
     @Inject
-    @MatchLaunchScheduler
+    @GameServiceTimeoutScheduler
     ManualScheduledExecutorService scheduler;
     @Inject
     MeterRegistry meterRegistry;
@@ -300,19 +302,23 @@ class MatchLauncherTest {
                 match(List.of(search(player(3, null), 1000)), List.of(search(player(4, null), 1000))));
         ArgumentCaptor<ServiceGameRequest> captor = ArgumentCaptor.forClass(ServiceGameRequest.class);
         verify(gameLaunchEmitter, timeout(WAIT_MILLIS).times(2)).send(captor.capture());
-        List<ServiceGameRequest> requests = captor.getAllValues();
+        // The launches run in parallel, so their requests arrive in either order
+        Map<Integer, String> requestIdsByHost = captor.getAllValues()
+                                                      .stream()
+                                                      .collect(Collectors.toMap(ServiceGameRequest::hostId,
+                                                                                ServiceGameRequest::requestId));
         int secondGameId = GAME_ID + 1;
 
         matchLauncher.handleLaunchResult(new GameLaunchResult.Success(secondGameId));
         matchLauncher.handleLaunchResult(new GameLaunchResult.Success(GAME_ID));
         matchLauncher.handleLaunchResponse(new ServiceGameResponse(
-                requests.get(0).requestId(), new ServiceGameResponse.State.Accepted(GAME_ID)));
+                Objects.requireNonNull(requestIdsByHost.get(1)), new ServiceGameResponse.State.Accepted(GAME_ID)));
         // With the second game's, 256 unclaimed results: as many as are kept
         for (int otherGameId = GAME_ID + 10; otherGameId < GAME_ID + 10 + 255; otherGameId++) {
             matchLauncher.handleLaunchResult(new GameLaunchResult.Success(otherGameId));
         }
         matchLauncher.handleLaunchResponse(new ServiceGameResponse(
-                requests.get(1).requestId(), new ServiceGameResponse.State.Accepted(secondGameId)));
+                Objects.requireNonNull(requestIdsByHost.get(3)), new ServiceGameResponse.State.Accepted(secondGameId)));
 
         assertEquals(new LaunchOutcome.Launched(GAME_ID), outcome(first));
         assertEquals(new LaunchOutcome.Launched(secondGameId), outcome(second));
@@ -469,7 +475,7 @@ class MatchLauncherTest {
 
         @Produces
         @Singleton
-        @MatchLaunchScheduler
+        @GameServiceTimeoutScheduler
         ManualScheduledExecutorService scheduler(ManualInstantSource instantSource) {
             return new ManualScheduledExecutorService(instantSource);
         }

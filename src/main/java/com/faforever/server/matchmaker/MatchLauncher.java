@@ -96,7 +96,7 @@ class MatchLauncher {
     MatchLauncher(MatchLauncherRepository matchLauncherRepository, MapSelector mapSelector,
                   MatchmakerProperties properties,
                   @Channel("game-launch-request") Emitter<ServiceGameRequest> gameLaunchEmitter,
-                  InstantSource instantSource, @MatchLaunchScheduler ScheduledExecutorService scheduler,
+                  InstantSource instantSource, @GameServiceTimeoutScheduler ScheduledExecutorService scheduler,
                   MeterRegistry meterRegistry, JsonMapper jsonMapper) {
         this.matchLauncherRepository = matchLauncherRepository;
         this.mapSelector = mapSelector;
