@@ -33,6 +33,9 @@ quarkus:
         maximum-size: 16
       "leaderboard-by-technical-name":
         maximum-size: 8
+      # Read by every matchmaker run, including the simulations for the potential matches
+      "rating-peak":
+        maximum-size: 16
   test:
     profile: test,devservices
 

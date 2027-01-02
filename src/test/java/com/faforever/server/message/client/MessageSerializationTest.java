@@ -79,6 +79,15 @@ class MessageSerializationTest {
     }
 
     @Test
+    void serializePotentialMatch() throws JSONException {
+        String json = serialize(new MatchmakerMessage.PotentialMatchInfo("ladder1v1", true));
+
+        JSONAssert.assertEquals("""
+                                {"command": "potential_match", "queue_name": "ladder1v1", "potential_match": true}
+                                """, json, JSONCompareMode.NON_EXTENSIBLE);
+    }
+
+    @Test
     void serializeMatchFound() throws JSONException {
         String json = serialize(new MatchmakerMessage.MatchmakerMatchFoundResponse("ladder1v1"));
 

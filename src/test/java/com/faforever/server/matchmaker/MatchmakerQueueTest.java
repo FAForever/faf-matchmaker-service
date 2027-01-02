@@ -15,7 +15,9 @@ import com.faforever.server.matchmaker.event.QueueUpdateEvent;
 import com.faforever.server.message.client.MatchmakerMessage;
 import com.faforever.server.message.service.OutboundLobbyMessage;
 import com.faforever.server.party.Party;
+import com.faforever.server.party.PartyMemberRegistry;
 import com.faforever.server.testutil.CallerThreadExecutorService;
+import com.faforever.server.testutil.HeldExecutorService;
 import com.faforever.server.testutil.ManualInstantSource;
 import com.faforever.server.testutil.ManualScheduledExecutorService;
 import jakarta.enterprise.event.Event;
@@ -29,6 +31,7 @@ import java.util.ArrayList;
 import java.util.Collection;
 import java.util.List;
 import java.util.Set;
+import java.util.concurrent.ExecutorService;
 import java.util.concurrent.atomic.AtomicBoolean;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -60,15 +63,17 @@ class MatchmakerQueueTest {
     private final Matchmaker matchmaker = mock();
     private final MatchLauncher matchLauncher = mock();
     private final PlayerLocker playerLocker = mock();
+    private final PartyMemberRegistry partyMemberRegistry = mock();
     private final List<Collection<Search>> searchesPerPop = new ArrayList<>();
+
+    private final MatchmakerSelector matchmakerSelector = mock();
+    private final MatchmakerProperties properties = mock();
 
     private MatchmakerQueue queue;
 
     @BeforeEach
     void setUp() {
-        MatchmakerSelector matchmakerSelector = mock();
         when(matchmakerSelector.select(QUEUE_INFO)).thenReturn(matchmaker);
-        MatchmakerProperties properties = mock();
         when(properties.popInterval()).thenReturn(POP_INTERVAL);
         when(matchmaker.find(any(), anyInt(), anyInt())).thenAnswer(invocation -> {
             Collection<Search> searches = List.copyOf(invocation.getArgument(0));
@@ -76,10 +81,18 @@ class MatchmakerQueueTest {
             return new MatchmakerResult(List.of(), List.copyOf(searches));
         });
 
-        queue = new MatchmakerQueue(QUEUE_INFO, emitter, queueUpdateEvent, matchFoundEvent, instantSource,
-                                    matchmakerSelector, matchLauncher, playerLocker, new CallerThreadExecutorService(),
-                                    popScheduler, properties);
-        queue.startPops();
+        queue = createQueue(new CallerThreadExecutorService());
+    }
+
+    private MatchmakerQueue createQueue(ExecutorService potentialMatchExecutor) {
+        MatchmakerQueue matchmakerQueue = new MatchmakerQueue(QUEUE_INFO, emitter, queueUpdateEvent, matchFoundEvent,
+                                                              instantSource, matchmakerSelector, matchLauncher,
+                                                              playerLocker, partyMemberRegistry,
+                                                              potentialMatchExecutor,
+                                                              new CallerThreadExecutorService(), popScheduler,
+                                                              properties);
+        matchmakerQueue.startPops();
+        return matchmakerQueue;
     }
 
     private static Party party(int playerId) {
@@ -230,5 +243,134 @@ class MatchmakerQueueTest {
 
         assertTrue(launchingDuringLaunch.get());
         assertFalse(queue.isLaunching(party));
+    }
+
+    /// Matches two searches into a game, and leaves a single search waiting.
+    private void matchPairs() {
+        doAnswer(invocation -> {
+            List<Search> searches = List.copyOf(invocation.<Collection<Search>>getArgument(0));
+            if (searches.size() < 2) {
+                return new MatchmakerResult(List.of(), searches);
+            }
+            Match match = new Match(new Team(List.of(searches.get(0))), new Team(List.of(searches.get(1))));
+            return new MatchmakerResult(List.of(match), searches.subList(2, searches.size()));
+        }).when(matchmaker).find(any(), anyInt(), anyInt());
+    }
+
+    private static Party partyOfSize(int size) {
+        Party party = party(100 + size);
+        when(party.getSize()).thenReturn(size);
+        return party;
+    }
+
+    @Test
+    void testPartyOutsideQueueToldOfPotentialMatch() {
+        Party waiting = party(1);
+        Party outsider = party(2);
+        when(waiting.getSize()).thenReturn(1);
+        when(outsider.getSize()).thenReturn(1);
+        queue.addParty(waiting);
+        when(partyMemberRegistry.getParties()).thenReturn(Set.of(waiting, outsider));
+        matchPairs();
+
+        popScheduler.advance(POP_INTERVAL);
+
+        verifySent(2, new MatchmakerMessage.PotentialMatchInfo(QUEUE_INFO.name(), true));
+        verify(emitter, never()).send(OutboundLobbyMessage.forPlayer(
+                1, new MatchmakerMessage.PotentialMatchInfo(QUEUE_INFO.name(), true)));
+        // The pop and one simulation, for the outsider only
+        verify(matchmaker, times(2)).find(any(), anyInt(), anyInt());
+    }
+
+    @Test
+    void testPotentialMatchOnlySentWhenItChanges() {
+        Party waiting = party(1);
+        Party outsider = party(2);
+        when(waiting.getSize()).thenReturn(1);
+        when(outsider.getSize()).thenReturn(1);
+        queue.addParty(waiting);
+        when(partyMemberRegistry.getParties()).thenReturn(Set.of(waiting, outsider));
+        matchPairs();
+
+        popScheduler.advance(POP_INTERVAL.multipliedBy(2));
+        verify(emitter, times(1)).send(OutboundLobbyMessage.forPlayer(
+                2, new MatchmakerMessage.PotentialMatchInfo(QUEUE_INFO.name(), true)));
+
+        queue.removeParty(waiting);
+        popScheduler.advance(POP_INTERVAL);
+        verifySent(2, new MatchmakerMessage.PotentialMatchInfo(QUEUE_INFO.name(), false));
+    }
+
+    @Test
+    void testNoSimulationWithoutWaitingSearches() {
+        Party outsider = partyOfSize(1);
+        when(partyMemberRegistry.getParties()).thenReturn(Set.of(outsider));
+
+        popScheduler.advance(POP_INTERVAL);
+
+        assertEquals(Set.of(), queue.findPotentialMatches(List.of()).join());
+        verify(matchmaker, times(1)).find(any(), anyInt(), anyInt());
+    }
+
+    @Test
+    void testPartiesThatCantBeMatchedAreNotSimulated() {
+        Party waiting = party(1);
+        when(waiting.getSize()).thenReturn(1);
+        queue.addParty(waiting);
+        Party tooLarge = partyOfSize(2);
+        Party empty = partyOfSize(0);
+        when(partyMemberRegistry.getParties()).thenReturn(Set.of(waiting, tooLarge, empty));
+        matchPairs();
+
+        popScheduler.advance(POP_INTERVAL);
+
+        // Only the pop: the waiting party is in the queue, the others can't play a 1v1
+        verify(matchmaker, times(1)).find(any(), anyInt(), anyInt());
+    }
+
+    @Test
+    void testFailedSimulationIsNoPotentialMatch() {
+        Party waiting = party(1);
+        Party outsider = party(2);
+        when(waiting.getSize()).thenReturn(1);
+        when(outsider.getSize()).thenReturn(1);
+        queue.addParty(waiting);
+        when(partyMemberRegistry.getParties()).thenReturn(Set.of(waiting, outsider));
+        doAnswer(invocation -> {
+            List<Search> searches = List.copyOf(invocation.<Collection<Search>>getArgument(0));
+            if (searches.size() > 1) {
+                throw new IllegalStateException("broken");
+            }
+            return new MatchmakerResult(List.of(), searches);
+        }).when(matchmaker).find(any(), anyInt(), anyInt());
+
+        popScheduler.advance(POP_INTERVAL);
+
+        verify(emitter, never()).send(OutboundLobbyMessage.forPlayer(
+                2, new MatchmakerMessage.PotentialMatchInfo(QUEUE_INFO.name(), true)));
+    }
+
+    @Test
+    void testPopWhileSimulationsRunSkipsItsRound() {
+        queue.close();
+        HeldExecutorService potentialMatchExecutor = new HeldExecutorService();
+        MatchmakerQueue heldQueue = createQueue(potentialMatchExecutor);
+        Party waiting = party(1);
+        Party outsider = party(2);
+        when(waiting.getSize()).thenReturn(1);
+        when(outsider.getSize()).thenReturn(1);
+        heldQueue.addParty(waiting);
+        when(partyMemberRegistry.getParties()).thenReturn(Set.of(waiting, outsider));
+        matchPairs();
+
+        popScheduler.advance(POP_INTERVAL.multipliedBy(2));
+        assertEquals(1, potentialMatchExecutor.held());
+        verify(emitter, never()).send(OutboundLobbyMessage.forPlayer(
+                2, new MatchmakerMessage.PotentialMatchInfo(QUEUE_INFO.name(), true)));
+
+        potentialMatchExecutor.runNext();
+        verifySent(2, new MatchmakerMessage.PotentialMatchInfo(QUEUE_INFO.name(), true));
+        popScheduler.advance(POP_INTERVAL);
+        assertEquals(1, potentialMatchExecutor.held());
     }
 }

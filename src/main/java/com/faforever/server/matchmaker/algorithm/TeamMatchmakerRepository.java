@@ -1,6 +1,7 @@
 package com.faforever.server.matchmaker.algorithm;
 
 import com.faforever.server.domain.DataStores;
+import io.quarkus.cache.CacheResult;
 import jakarta.data.repository.Query;
 import jakarta.data.repository.Repository;
 import jakarta.transaction.Transactional;
@@ -16,6 +17,7 @@ interface TeamMatchmakerRepository {
                order by e.id desc
                limit 1000
            )""")
+    @CacheResult(cacheName = "rating-peak")
     Double loadRatingPeak(int leaderboardId);
 
 }

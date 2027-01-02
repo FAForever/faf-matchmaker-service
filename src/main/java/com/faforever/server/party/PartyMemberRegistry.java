@@ -287,10 +287,11 @@ public class PartyMemberRegistry {
                concurrentExecution = Scheduled.ConcurrentExecution.SKIP)
     @RunOnVirtualThread
     void updatePartyMultiGauge() {
-        Set<Party> parties = partyMemberMap.values()
-                                           .stream()
-                                           .map(Party.Player::getActiveParty)
-                                           .collect(Collectors.toSet());
-        partyMetrics.updatePartySizes(parties);
+        partyMetrics.updatePartySizes(getParties());
+    }
+
+    /// The parties of the online players.
+    public Set<Party> getParties() {
+        return partyMemberMap.values().stream().map(Party.Player::getActiveParty).collect(Collectors.toSet());
     }
 }

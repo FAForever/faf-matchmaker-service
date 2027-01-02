@@ -17,6 +17,7 @@ import com.faforever.server.message.client.dto.MatchmakerQueueInfo;
 import com.faforever.server.message.client.dto.MatchmakerState;
 import com.faforever.server.message.service.OutboundLobbyMessage;
 import com.faforever.server.party.Party;
+import com.faforever.server.party.PartyMemberRegistry;
 import com.faforever.server.party.dto.LeaderboardRating;
 import jakarta.annotation.PostConstruct;
 import jakarta.annotation.PreDestroy;
@@ -33,10 +34,12 @@ import java.time.InstantSource;
 import java.time.ZoneOffset;
 import java.util.ArrayList;
 import java.util.Collection;
+import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
 import java.util.Set;
+import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.ScheduledExecutorService;
@@ -68,6 +71,8 @@ class MatchmakerQueue {
     private final InstantSource instantSource;
     private final MatchLauncher matchLauncher;
     private final PlayerLocker playerLocker;
+    private final PartyMemberRegistry partyMemberRegistry;
+    private final ExecutorService potentialMatchExecutor;
     private final ExecutorService launchExecutor;
     private final ScheduledExecutorService popScheduler;
     private final Duration popInterval;
@@ -81,6 +86,11 @@ class MatchmakerQueue {
     // Guarded by queueLock
     private @Nullable ScheduledFuture<?> nextPop;
     private boolean closed;
+    /// The parties outside the queue last told they have a potential match. Only one round of simulations runs at a
+    /// time, so only its completion changes it.
+    private volatile Set<Party> potentialMatchParties = Set.of();
+    /// The round of simulations still running, if any.
+    private volatile @Nullable CompletableFuture<Void> potentialMatchRound;
 
 
     public MatchmakerQueue(QueueInfo queueInfo, @Channel(
@@ -88,6 +98,8 @@ class MatchmakerQueue {
                            Event<QueueUpdateEvent> queueUpdateEvent, Event<MatchFoundEvent> matchFoundEvent,
                            InstantSource instantSource, MatchmakerSelector matchmakerSelector,
                            MatchLauncher matchLauncher, PlayerLocker playerLocker,
+                           PartyMemberRegistry partyMemberRegistry,
+                           @PotentialMatchExecutor ExecutorService potentialMatchExecutor,
                            @MatchLaunchExecutor ExecutorService launchExecutor,
                            @QueuePopScheduler ScheduledExecutorService popScheduler,
                            MatchmakerProperties matchmakerProperties) {
@@ -99,6 +111,8 @@ class MatchmakerQueue {
         this.matchmaker = matchmakerSelector.select(queueInfo);
         this.matchLauncher = matchLauncher;
         this.playerLocker = playerLocker;
+        this.partyMemberRegistry = partyMemberRegistry;
+        this.potentialMatchExecutor = potentialMatchExecutor;
         this.launchExecutor = launchExecutor;
         this.popScheduler = popScheduler;
         this.popInterval = matchmakerProperties.popInterval();
@@ -126,6 +140,7 @@ class MatchmakerQueue {
     private void pop() {
         try (MDCInterceptor.MDCScope _ = queueMdcScope()) {
             findMatches();
+            notifyPotentialMatches();
         } catch (RuntimeException e) {
             LOG.error("Unable to find matches", e);
         } finally {
@@ -166,6 +181,89 @@ class MatchmakerQueue {
         });
 
         matches.forEach(this::launch);
+    }
+
+    /// Tells the parties outside the queue whose potential match changed: whether the searches still waiting after
+    /// this pop would match them if they joined. The simulations run on the [PotentialMatchExecutor], so the pop
+    /// doesn't wait for them; a pop while the previous round still runs skips its own.
+    private void notifyPotentialMatches() {
+        CompletableFuture<Void> previousRound = potentialMatchRound;
+        if (previousRound != null && !previousRound.isDone()) {
+            LOG.debug("Skipping the potential matches, the previous simulations are still running");
+            return;
+        }
+
+        List<Search> waitingSearches = withLock(() -> List.copyOf(parties.values()));
+        potentialMatchRound = findPotentialMatches(waitingSearches).thenAccept(this::updatePotentialMatches)
+                                                                   .exceptionally(this::logPotentialMatchFailure);
+    }
+
+    private @Nullable Void logPotentialMatchFailure(Throwable failure) {
+        LOG.error("Unable to find the potential matches of queue {}", queueInfo.name(), failure);
+        return null;
+    }
+
+    private void updatePotentialMatches(Set<Party> potentialMatches) {
+        Set<Party> previousPotentialMatches = potentialMatchParties;
+        potentialMatchParties = potentialMatches;
+        potentialMatches.stream()
+                        .filter(party -> !previousPotentialMatches.contains(party))
+                        .forEach(party -> sendToPlayers(party.getMemberIds(),
+                                                        new MatchmakerMessage.PotentialMatchInfo(queueInfo.name(),
+                                                                                                 true)));
+        previousPotentialMatches.stream()
+                                .filter(party -> !potentialMatches.contains(party))
+                                .forEach(party -> sendToPlayers(party.getMemberIds(),
+                                                                new MatchmakerMessage.PotentialMatchInfo(
+                                                                        queueInfo.name(), false)));
+    }
+
+    /// The parties outside the queue that the matchmaker would match with the waiting searches, each simulated on its
+    /// own. The simulations are independent and the matchmakers keep no state, so they run in parallel; parties that
+    /// can't fill a game with the waiting searches are skipped without one.
+    CompletableFuture<Set<Party>> findPotentialMatches(List<Search> waitingSearches) {
+        if (waitingSearches.isEmpty()) {
+            return CompletableFuture.completedFuture(Set.of());
+        }
+
+        int teamSize = queueInfo.teamSize();
+        int waitingPlayers = waitingSearches.stream().mapToInt(Search::size).sum();
+        Set<Party> waitingParties = waitingSearches.stream().map(Search::party).collect(Collectors.toSet());
+        Map<Party, CompletableFuture<Boolean>> simulations = new HashMap<>();
+        partyMemberRegistry.getParties().stream().filter(party -> {
+            int size = party.getSize();
+            return size > 0
+                   && size <= teamSize
+                   && waitingPlayers + size >= 2 * teamSize
+                   && !waitingParties.contains(party)
+                   && !isLaunching(party);
+        }).forEach(party -> simulations.put(party, CompletableFuture.supplyAsync(
+                () -> wouldMatch(waitingSearches, party), potentialMatchExecutor)));
+
+        return CompletableFuture.allOf(simulations.values().toArray(CompletableFuture[]::new))
+                                .thenApply(_ -> simulations.entrySet()
+                                                           .stream()
+                                                           .filter(simulation -> simulation.getValue().join())
+                                                           .map(Map.Entry::getKey)
+                                                           .collect(Collectors.toSet()));
+    }
+
+    private boolean wouldMatch(List<Search> waitingSearches, Party party) {
+        try {
+            Search candidate = createSearch(party);
+            List<Search> searches = new ArrayList<>(waitingSearches.size() + 1);
+            searches.addAll(waitingSearches);
+            searches.add(candidate);
+            return matchmaker.find(searches, queueInfo.teamSize(), queueInfo.leaderboard().id())
+                             .matches()
+                             .stream()
+                             .flatMap(Match::searches)
+                             .anyMatch(search -> search == candidate);
+        } catch (RuntimeException e) {
+            LOG.warn("Unable to simulate a {} match for party with players {}", queueInfo.name(),
+                     party.getMemberIds(), e);
+            return false;
+        }
     }
 
     /// Tells the players their match was found and launches its game, telling them if that fails.

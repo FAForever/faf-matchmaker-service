@@ -22,6 +22,7 @@ public sealed interface MatchmakerMessage {
                    @JsonSubTypes.Type(value = SearchInfo.class, name = SearchInfo.COMMAND),
                    @JsonSubTypes.Type(value = MatchmakerMatchFoundResponse.class,
                                       name = MatchmakerMatchFoundResponse.COMMAND),
+                   @JsonSubTypes.Type(value = PotentialMatchInfo.class, name = PotentialMatchInfo.COMMAND),
                    @JsonSubTypes.Type(value = MatchmakerMatchCancelledResponse.class,
                                       name = MatchmakerMatchCancelledResponse.COMMAND),
                    @JsonSubTypes.Type(value = MatchmakerInfo.class, name = MatchmakerInfo.COMMAND),
@@ -82,6 +83,15 @@ public sealed interface MatchmakerMessage {
             String queueName
     ) implements Server {
         public static final String COMMAND = "match_found";
+    }
+
+    /// Tells the players of a party outside the queue whether it would likely be matched if it joined the queue now.
+    /// Sent when that changes, after the queue pops.
+    record PotentialMatchInfo(
+            String queueName,
+            boolean potentialMatch
+    ) implements Server {
+        public static final String COMMAND = "potential_match";
     }
 
     /// @param gameId the game that failed to launch, if the game service created one
